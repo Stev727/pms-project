@@ -287,6 +287,51 @@ public class TaskServiceImpl implements TaskService {
         if (!sent) {
             throw new ServiceException(ErrorCodeConstants.DINGTALK_NOTIFY_FAILED);
         }
+        // 派发同时通知协助人（钉钉+站内信+待办；失败不阻塞派发主流程）
+        notifyHelpersOnDispatch(task, projectName, detailUrl);
+    }
+
+    /**
+     * 派发任务时通知协助人：钉钉 + 站内信 + 钉钉待办。
+     * 逐人发送，一个人缺钉钉映射或发送失败不影响其他人，也不影响派发本身。
+     */
+    private void notifyHelpersOnDispatch(PmsTaskDO task, String projectName, String detailUrl) {
+        if (StrUtil.isBlank(task.getHelperIds())) {
+            return;
+        }
+        List<Long> helperIds = java.util.Arrays.stream(task.getHelperIds().split(","))
+                .map(String::trim).filter(StrUtil::isNotBlank)
+                .map(Long::parseLong).collect(java.util.stream.Collectors.toList());
+        if (helperIds.isEmpty()) {
+            return;
+        }
+        // 责任人姓名（协助人通知里标注）
+        String ownerName = "";
+        if (task.getMainOwnerId() != null) {
+            try {
+                AdminUserDO owner = adminUserMapper.selectById(task.getMainOwnerId());
+                ownerName = owner != null && owner.getNickname() != null ? owner.getNickname() : "";
+            } catch (Exception ignored) {
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("项目「").append(projectName).append("」的任务「").append(task.getTaskName())
+                .append("」请您协助处理（责任人：").append(StrUtil.isBlank(ownerName) ? "-" : ownerName).append("）。");
+        if (task.getPlanStartDate() != null || task.getPlanEndDate() != null) {
+            String start = task.getPlanStartDate() != null ? task.getPlanStartDate().toString() : "待定";
+            String end = task.getPlanEndDate() != null ? task.getPlanEndDate().toString() : "待定";
+            sb.append("\n\n📅 计划周期: ").append(start).append(" ~ ").append(end);
+        }
+        String title = "【PMS】任务协助通知";
+        for (Long helperId : helperIds) {
+            try {
+                dingTalkNotifyService.sendNotifyDirect(title, sb.toString(), List.of(helperId),
+                        "task_dispatched", "task", task.getTaskId(), detailUrl);
+            } catch (Exception e) {
+                log.warn("[TaskDispatch] 协助人通知发送失败: taskId={}, helperId={}",
+                        task.getTaskId(), helperId, e);
+            }
+        }
     }
 
     @Override
@@ -1506,6 +1551,7 @@ public class TaskServiceImpl implements TaskService {
         List<cn.iocoder.yudao.module.pms.controller.admin.task.vo.TaskBatchDispatchRespVO.Item> items = new ArrayList<>();
         // 按负责人聚合待通知任务（同一负责人只发一条汇总通知 + 一条待办）
         Map<Long, List<PmsTaskDO>> notifyGroups = new LinkedHashMap<>();
+        Map<Long, List<PmsTaskDO>> helperGroups = new LinkedHashMap<>();
         // taskId → 派发后任务（用于回填负责人姓名）
         Map<Long, PmsTaskDO> touched = new LinkedHashMap<>();
 
@@ -1541,6 +1587,19 @@ public class TaskServiceImpl implements TaskService {
                 doDispatchTransition(task);
                 item.setSuccess(true);
                 notifyGroups.computeIfAbsent(task.getMainOwnerId(), k -> new ArrayList<>()).add(task);
+                // 收集协助人分组（派发后也要通知协助人）
+                if (StrUtil.isNotBlank(task.getHelperIds())) {
+                    for (String h : task.getHelperIds().split(",")) {
+                        String ht = h.trim();
+                        if (StrUtil.isBlank(ht)) {
+                            continue;
+                        }
+                        try {
+                            helperGroups.computeIfAbsent(Long.parseLong(ht), k -> new ArrayList<>()).add(task);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                }
             } catch (Exception e) {
                 item.setSuccess(false);
                 item.setReason(e.getMessage() != null ? e.getMessage() : "派发失败");
@@ -1583,6 +1642,49 @@ public class TaskServiceImpl implements TaskService {
                             item.setReason("派发成功，但钉钉通知发送失败");
                         }
                     }
+                }
+            }
+        }
+
+        // 聚合通知：按协助人分组发一条汇总协助通知（失败不阻塞批量派发结果）
+        if (!helperGroups.isEmpty()) {
+            // 补充协助组涉及的责任人姓名（ownerNameMap 可能未覆盖）
+            Set<Long> helperOwnerIds = new HashSet<>();
+            for (List<PmsTaskDO> g : helperGroups.values()) {
+                for (PmsTaskDO t : g) {
+                    if (t.getMainOwnerId() != null) {
+                        helperOwnerIds.add(t.getMainOwnerId());
+                    }
+                }
+            }
+            helperOwnerIds.removeAll(ownerNameMap.keySet());
+            if (!helperOwnerIds.isEmpty()) {
+                for (AdminUserDO u : adminUserMapper.selectBatchIds(helperOwnerIds)) {
+                    ownerNameMap.put(u.getId(), u.getNickname());
+                }
+            }
+            for (Map.Entry<Long, List<PmsTaskDO>> entry : helperGroups.entrySet()) {
+                List<PmsTaskDO> group = entry.getValue();
+                PmsTaskDO first = group.get(0);
+                PmsProjectDO project = projectMapper.selectById(first.getProjectId());
+                String projectName = project != null && project.getProjectName() != null ? project.getProjectName() : "";
+                StringBuilder sb = new StringBuilder();
+                sb.append("项目「").append(projectName).append("」有 ").append(group.size()).append(" 项任务请您协助处理：");
+                int idx = 1;
+                for (PmsTaskDO t : group) {
+                    sb.append("\n").append(idx++).append(". ").append(t.getTaskName());
+                    String ownerName = t.getMainOwnerId() != null ? ownerNameMap.get(t.getMainOwnerId()) : null;
+                    if (StrUtil.isNotBlank(ownerName)) {
+                        sb.append("（责任人：").append(ownerName).append("）");
+                    }
+                }
+                sb.append("\n\n请配合责任人及时处理。");
+                String detailUrl = frontendBaseUrl + "/pms/project-detail/" + first.getProjectId();
+                try {
+                    dingTalkNotifyService.sendNotifyDirect("【PMS】任务协助通知", sb.toString(),
+                            List.of(entry.getKey()), "task_dispatched", "task", first.getTaskId(), detailUrl);
+                } catch (Exception e) {
+                    log.warn("[TaskBatchDispatch] 协助人通知发送失败: helperId={}", entry.getKey(), e);
                 }
             }
         }
