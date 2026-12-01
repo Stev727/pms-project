@@ -2473,11 +2473,24 @@ public class TaskServiceImpl implements TaskService {
                                        Consumer<LambdaQueryWrapperX<PmsTaskDO>> extra) {
         LambdaQueryWrapperX<PmsTaskDO> w = new LambdaQueryWrapperX<>();
         if (!isAll && owners != null) {
-            w.in(PmsTaskDO::getMainOwnerId, owners);
+            // 归属：负责人是目标人员，或目标是任务的协助人（helper_ids 逗号串）
+            w.apply(ownershipSql(owners));
         }
         extra.accept(w);
         w.orderByDesc(PmsTaskDO::getUpdateTime);
         return taskMapper.selectList(w);
+    }
+
+    /**
+     * 归属过滤 SQL 片段：负责人为目标人员之一，或目标人员是协助人。
+     * owners 为受控 Long 集合（无注入风险）；FIND_IN_SET 匹配 helper_ids 逗号串中的精确成员。
+     */
+    private String ownershipSql(List<Long> owners) {
+        String ownerIn = owners.stream().map(String::valueOf).collect(Collectors.joining(","));
+        String helperOr = owners.stream()
+                .map(o -> "FIND_IN_SET(" + o + ", helper_ids)")
+                .collect(Collectors.joining(" OR "));
+        return "(main_owner_id IN (" + ownerIn + ") OR (helper_ids IS NOT NULL AND (" + helperOr + ")))";
     }
 
     private List<TaskWeeklyReportVO.TaskChangeLogVO> buildChangeLogs(List<Long> owners, boolean isAll,
@@ -2486,7 +2499,8 @@ public class TaskServiceImpl implements TaskService {
         tw.select(PmsTaskDO::getTaskId, PmsTaskDO::getTaskName, PmsTaskDO::getProjectId,
                 PmsTaskDO::getMainOwnerId, PmsTaskDO::getPlanEndDate);
         if (!isAll && owners != null) {
-            tw.in(PmsTaskDO::getMainOwnerId, owners);
+            // 归属同样覆盖协助人视角：我协助的任务动态也进入周报看板
+            tw.apply(ownershipSql(owners));
         }
         List<PmsTaskDO> ownedTasks = taskMapper.selectList(tw);
         if (ownedTasks.isEmpty()) {
