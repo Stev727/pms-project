@@ -112,19 +112,18 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         if (eventRank(event) <= eventRank(exist.getStatus())) {
             log.info("[DemandTrack] 忽略低等级/重复事件: flowNo={}, push={}, current={}",
                     req.getFlowNo(), event, exist.getStatus());
-            // 幂等忽略不等于不补数据：记录缺标题（壳记录，标题=流程编号兜底）或执行人未匹配时，用本次推送回填
-            backfillShellRecord(exist, req, applyDate, expectDate);
+            // 状态/时间受等级保护不回退；但内容字段以本次推送为准刷新（E10 表单修改后重推 → PMS 同步最新内容）
+            refreshMainContent(exist, req, applyDate, expectDate);
             return true;
         }
         PmsDemandTrackDO update = new PmsDemandTrackDO();
         update.setId(exist.getId());
         update.setStatus(event);
-        // 标题回填：已有标题是兜底值（空或=流程编号）且本次携带标题时，覆盖
-        if (StrUtil.isNotBlank(req.getTitle())
-                && (StrUtil.isBlank(exist.getTitle()) || req.getFlowNo().equals(exist.getTitle()))) {
+        // 内容字段：非空即覆盖（流程编号已存在 → 更新里面的内容）
+        if (StrUtil.isNotBlank(req.getTitle())) {
             update.setTitle(req.getTitle());
         }
-        if (StrUtil.isNotBlank(req.getApplicant()) && StrUtil.isBlank(exist.getApplicant())) {
+        if (StrUtil.isNotBlank(req.getApplicant())) {
             update.setApplicant(req.getApplicant());
         }
         update.setExecutorJobNo(req.getExecutorJobNo());
@@ -161,51 +160,44 @@ public class DemandTrackServiceImpl implements DemandTrackService {
     }
 
     /**
-     * 幂等忽略分支的兜底回填：记录仍是壳数据（标题空或=流程编号兜底、执行人未匹配、时间缺失）时，
-     * 用本次重复推送携带的标题/申请人/执行人/日期补齐——否则标题会永远显示流程编号。
+     * 事件幂等忽略时仍刷新主需求内容字段（非空即覆盖）：
+     * E10 表单修改后重推（同 event 或低等级）→ PMS 侧标题/申请人/执行人/日期同步最新值。
+     * 状态与时间字段受等级保护，不会被低等级/重复事件回退。
      */
-    private void backfillShellRecord(PmsDemandTrackDO exist, DemandTrackPushReqVO req,
-                                     LocalDate applyDate, LocalDate expectDate) {
+    private void refreshMainContent(PmsDemandTrackDO exist, DemandTrackPushReqVO req,
+                                   LocalDate applyDate, LocalDate expectDate) {
         PmsDemandTrackDO patch = new PmsDemandTrackDO();
         patch.setId(exist.getId());
         boolean changed = false;
-        if ((StrUtil.isBlank(exist.getTitle()) || req.getFlowNo().equals(exist.getTitle()))
-                && StrUtil.isNotBlank(req.getTitle())) {
+        if (StrUtil.isNotBlank(req.getTitle())) {
             patch.setTitle(req.getTitle());
             changed = true;
         }
-        if (StrUtil.isBlank(exist.getApplicant()) && StrUtil.isNotBlank(req.getApplicant())) {
+        if (StrUtil.isNotBlank(req.getApplicant())) {
             patch.setApplicant(req.getApplicant());
             changed = true;
         }
-        if (StrUtil.isBlank(exist.getExecutorName())
-                && (StrUtil.isNotBlank(req.getExecutorJobNo()) || StrUtil.isNotBlank(req.getExecutorName()))) {
+        if (StrUtil.isNotBlank(req.getExecutorJobNo()) || StrUtil.isNotBlank(req.getExecutorName())) {
             patch.setExecutorJobNo(req.getExecutorJobNo());
             patch.setExecutorName(req.getExecutorName());
             patch.setExecutorUserId(resolveExecutorUserId(req.getExecutorJobNo(), req.getExecutorName()));
             changed = true;
         }
-        if (exist.getApplyDate() == null && applyDate != null) {
+        if (applyDate != null) {
             patch.setApplyDate(applyDate);
             changed = true;
         }
-        if (exist.getExpectDate() == null && expectDate != null) {
+        if (expectDate != null) {
             patch.setExpectDate(expectDate);
             changed = true;
         }
-        if (exist.getReceiveTime() == null) {
-            LocalDateTime eventTime = parseDateTime(req.getEventTime());
-            patch.setReceiveTime(eventTime != null ? eventTime
-                    : (applyDate != null ? applyDate.atStartOfDay() : LocalDateTime.now()));
-            changed = true;
-        }
-        if (StrUtil.isBlank(exist.getRemark()) && StrUtil.isNotBlank(req.getRemark())) {
+        if (StrUtil.isNotBlank(req.getRemark())) {
             patch.setRemark(req.getRemark());
             changed = true;
         }
         if (changed) {
             demandTrackMapper.updateById(patch);
-            log.info("[DemandTrack] 事件幂等忽略，但回填了壳记录缺失字段: flowNo={}", req.getFlowNo());
+            log.info("[DemandTrack] 事件幂等忽略，但已刷新内容字段: flowNo={}", req.getFlowNo());
         }
     }
 
@@ -271,10 +263,36 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             return true;
         }
 
-        // 乱序容错：子任务独立按等级只进不退
+        // 乱序容错：子任务独立按等级只进不退；内容字段（任务名/执行人/日期/说明）以最新推送刷新
         if (eventRank(event) <= eventRank(exist.getStatus())) {
             log.info("[DemandTrack] 忽略子任务低等级/重复事件: flowNo={}, taskNo={}, push={}, current={}",
                     req.getFlowNo(), req.getTaskNo(), event, exist.getStatus());
+            PmsDemandTrackTaskDO patch = new PmsDemandTrackTaskDO();
+            patch.setId(exist.getId());
+            boolean changed = false;
+            if (StrUtil.isNotBlank(req.getTaskName())) {
+                patch.setTaskName(req.getTaskName());
+                changed = true;
+            }
+            if (StrUtil.isNotBlank(req.getExecutorJobNo()) || StrUtil.isNotBlank(req.getExecutorName())) {
+                patch.setExecutorJobNo(req.getExecutorJobNo());
+                patch.setExecutorName(req.getExecutorName());
+                patch.setExecutorUserId(executorUserId);
+                changed = true;
+            }
+            if (expectDate != null) {
+                patch.setExpectDate(expectDate);
+                changed = true;
+            }
+            if (StrUtil.isNotBlank(req.getRemark())) {
+                patch.setRemark(req.getRemark());
+                changed = true;
+            }
+            if (changed) {
+                demandTrackTaskMapper.updateById(patch);
+                log.info("[DemandTrack] 子任务事件幂等忽略，但已刷新内容字段: flowNo={}, taskNo={}",
+                        req.getFlowNo(), req.getTaskNo());
+            }
             return true;
         }
         PmsDemandTrackTaskDO up = new PmsDemandTrackTaskDO();
