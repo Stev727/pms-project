@@ -66,6 +66,8 @@ export interface DemandTrackPageItemVO {
   subtaskTotal?: number
   subtaskCompleted?: number
   subtasks?: DemandTrackTaskVO[]
+  allocDuration?: string // 分配耗时（接收→首个子任务拆分）
+  totalDuration?: string // 总耗时（接收→完成；未完成为接收至今）
 }
 
 // OA 需求跟踪统计

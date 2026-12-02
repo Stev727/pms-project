@@ -172,6 +172,16 @@
           </span>
         </template>
       </el-table-column>
+      <el-table-column label="分配耗时" width="110" align="center">
+        <template #default="{ row }">
+          <span :class="row.allocDuration ? 'days' : 'muted'">{{ row.allocDuration || '—' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="总耗时" width="120" align="center">
+        <template #default="{ row }">
+          <span :class="row.totalDuration ? 'days' : 'muted'">{{ row.totalDuration || '—' }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="期望完成" width="105" align="center">
         <template #default="{ row }">{{ row.expectDate || '-' }}</template>
       </el-table-column>

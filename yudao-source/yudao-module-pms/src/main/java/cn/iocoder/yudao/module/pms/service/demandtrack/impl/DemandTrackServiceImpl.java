@@ -30,9 +30,11 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -214,7 +216,7 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         }
     }
 
-    /** 主需求关闭时级联：未完成子任务全部置 completed（完成时间取主需求完成时间） */
+    /** 主需求关闭时级联：未完成子任务全部置 completed（完成时间取主需求完成时间）；对应同步任务一并置完成 */
     private int cascadeCompleteSubtasks(Long trackId, LocalDateTime completeTime) {
         List<PmsDemandTrackTaskDO> subs = demandTrackTaskMapper.selectListByTrackIdNotCompleted(trackId);
         for (PmsDemandTrackTaskDO s : subs) {
@@ -223,6 +225,8 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             up.setStatus("completed");
             up.setCompleteTime(completeTime != null ? completeTime : LocalDateTime.now());
             demandTrackTaskMapper.updateById(up);
+            // 迭代17.2：同步任务一并置完成
+            syncOaTaskComplete(s, completeTime);
         }
         return subs.size();
     }
@@ -276,6 +280,8 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             demandTrackTaskMapper.insert(t);
             log.info("[DemandTrack] 新增子任务跟踪: flowNo={}, taskNo={}, event={}, executor={}",
                     req.getFlowNo(), req.getTaskNo(), event, executorUserId);
+            // 迭代17.2：同步创建任务管理「日常任务」（执行人在任务管理统一点开始执行）
+            syncOaDailyTask(main, t);
             return true;
         }
 
@@ -328,6 +334,11 @@ public class DemandTrackServiceImpl implements DemandTrackService {
                 demandTrackTaskMapper.updateById(patch);
                 log.info("[DemandTrack] 子任务事件幂等忽略，但已刷新内容字段: flowNo={}, taskNo={}",
                         req.getFlowNo(), req.getTaskNo());
+                // 迭代17.2：内容变动（执行人/预计起止/名称）同步更新对应日常任务
+                PmsDemandTrackTaskDO latest = demandTrackTaskMapper.selectByTrackIdAndTaskNo(main.getId(), req.getTaskNo());
+                if (latest != null) {
+                    syncOaDailyTask(main, latest);
+                }
             }
             return true;
         }
@@ -370,7 +381,106 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         demandTrackTaskMapper.updateById(up);
         log.info("[DemandTrack] 更新子任务跟踪: flowNo={}, taskNo={}, event={}, executor={}",
                 req.getFlowNo(), req.getTaskNo(), event, executorUserId);
+        // 迭代17.2：内容/执行人变动同步更新对应日常任务
+        PmsDemandTrackTaskDO latest = demandTrackTaskMapper.selectByTrackIdAndTaskNo(main.getId(), req.getTaskNo());
+        if (latest != null) {
+            syncOaDailyTask(main, latest);
+        }
         return true;
+    }
+
+    // ========== OA 子任务 → 任务管理日常任务同步（迭代17.2） ==========
+
+    /** OA 来源标识 */
+    private static final String OA_TASK_ORIGIN = "oa";
+
+    /**
+     * 子任务同步为任务管理「日常任务」（无项目归属）：
+     * 不存在且执行人匹配 → 创建（初始待接收 pending_accept，执行人在任务管理点开始执行后回写 OA started）；
+     * 已存在 → 跟随最新值更新（任务名/执行人/计划起止）。
+     * 同步失败仅告警，不影响需求跟踪主流程。
+     */
+    private void syncOaDailyTask(PmsDemandTrackDO main, PmsDemandTrackTaskDO t) {
+        try {
+            PmsTaskDO task = taskMapper.selectOne(new LambdaQueryWrapperX<PmsTaskDO>()
+                    .eq(PmsTaskDO::getOriginType, OA_TASK_ORIGIN)
+                    .eq(PmsTaskDO::getOriginTaskId, t.getId()));
+            if (task == null) {
+                if (t.getExecutorUserId() == null) {
+                    log.warn("[TaskSync] 子任务执行人未匹配到 PMS 用户，暂不创建同步任务: flowNo={}, taskNo={}",
+                            t.getFlowNo(), t.getTaskNo());
+                    return;
+                }
+                PmsTaskDO nt = new PmsTaskDO();
+                nt.setTaskName(buildOaTaskName(main, t));
+                nt.setDescription("OA 需求同步（E10）：" + main.getTitle() + " ｜ 流程编号 " + main.getFlowNo()
+                        + " ｜ 行项目号 " + StrUtil.nullToEmpty(t.getRowNo()));
+                nt.setMainOwnerId(t.getExecutorUserId());
+                nt.setPlanStartDate(t.getPlanStartDate());
+                nt.setPlanEndDate(t.getPlanEndDate() != null ? t.getPlanEndDate() : t.getExpectDate());
+                nt.setOriginType(OA_TASK_ORIGIN);
+                nt.setOriginTaskId(t.getId());
+                nt.setReviewStatus("none");
+                nt.setProgress(0);
+                // 初始「待接收」：执行人在任务管理统一点开始执行（in_progress）后回写 OA started
+                nt.setCompleteStatus("pending_accept");
+                taskMapper.insert(nt);
+                log.info("[TaskSync] OA 子任务已同步创建日常任务: flowNo={}, taskNo={}, taskId={}, executor={}",
+                        t.getFlowNo(), t.getTaskNo(), nt.getTaskId(), t.getExecutorUserId());
+                return;
+            }
+            // 已存在：跟随最新推送值更新（覆盖式，与行项目匹配口径一致）
+            PmsTaskDO patch = new PmsTaskDO();
+            patch.setTaskId(task.getTaskId());
+            patch.setTaskName(buildOaTaskName(main, t));
+            if (t.getExecutorUserId() != null) {
+                patch.setMainOwnerId(t.getExecutorUserId());
+            }
+            patch.setPlanStartDate(t.getPlanStartDate());
+            patch.setPlanEndDate(t.getPlanEndDate() != null ? t.getPlanEndDate() : t.getExpectDate());
+            taskMapper.updateById(patch);
+            log.info("[TaskSync] OA 子任务同步任务已更新: flowNo={}, taskNo={}, taskId={}",
+                    t.getFlowNo(), t.getTaskNo(), task.getTaskId());
+        } catch (Exception e) {
+            log.warn("[TaskSync] OA 子任务同步任务管理失败（不影响需求跟踪主流程）: flowNo={}, taskNo={}",
+                    t.getFlowNo(), t.getTaskNo(), e);
+        }
+    }
+
+    /** 同步任务名：主需求标题 · 子任务名（任务管理里可辨识归属） */
+    private String buildOaTaskName(PmsDemandTrackDO main, PmsDemandTrackTaskDO t) {
+        String sub = StrUtil.isNotBlank(t.getTaskName()) ? t.getTaskName() : t.getTaskNo();
+        String mainTitle = main != null && StrUtil.isNotBlank(main.getTitle()) ? main.getTitle() : main.getFlowNo();
+        return mainTitle + " · " + sub;
+    }
+
+    /** OA 同步任务查询（按子任务ID） */
+    private PmsTaskDO selectOaTaskByOrigin(Long trackTaskId) {
+        return taskMapper.selectOne(new LambdaQueryWrapperX<PmsTaskDO>()
+                .eq(PmsTaskDO::getOriginType, OA_TASK_ORIGIN)
+                .eq(PmsTaskDO::getOriginTaskId, trackTaskId));
+    }
+
+    /** 主需求级联关闭子任务时：对应同步任务一并置完成（避免僵尸任务永不关闭） */
+    private void syncOaTaskComplete(PmsDemandTrackTaskDO s, LocalDateTime completeTime) {
+        try {
+            PmsTaskDO task = selectOaTaskByOrigin(s.getId());
+            if (task == null) {
+                return;
+            }
+            if ("completed".equals(task.getCompleteStatus())) {
+                return;
+            }
+            PmsTaskDO up = new PmsTaskDO();
+            up.setTaskId(task.getTaskId());
+            up.setCompleteStatus("completed");
+            up.setActualCompleteDate(completeTime != null ? completeTime.toLocalDate() : LocalDate.now());
+            up.setProgress(100);
+            taskMapper.updateById(up);
+            log.info("[TaskSync] 主需求关闭，同步任务置完成: taskId={}, taskNo={}", task.getTaskId(), s.getTaskNo());
+        } catch (Exception e) {
+            log.warn("[TaskSync] 同步任务置完成失败（忽略）: trackTaskId={}", s.getId(), e);
+        }
     }
 
     // ========== 周报看板「需求任务跟踪」区块 ==========
@@ -454,8 +564,10 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         }
 
         // 2. PMS 日常任务（无项目；本人负责或协助）
+        //    迭代17.2：排除 OA 同步生成的任务——该类子任务已在上方以 OA 视角展示（需求跟踪区块），不重复出日常任务行
         List<PmsTaskDO> dailyTasks = taskMapper.selectList(new LambdaQueryWrapperX<PmsTaskDO>()
                 .isNull(PmsTaskDO::getProjectId)
+                .and(w -> w.isNull(PmsTaskDO::getOriginType).or().ne(PmsTaskDO::getOriginType, OA_TASK_ORIGIN))
                 .apply("(main_owner_id = " + owner + " OR (helper_ids IS NOT NULL AND FIND_IN_SET(" + owner + ", helper_ids)))"));
         if (!dailyTasks.isEmpty()) {
             // 开始执行时间：任务日志中首次进入 in_progress 的 status_change 时间
@@ -546,6 +658,32 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             vo.setSubtaskTotal(subs.size());
             vo.setSubtaskCompleted(completed);
             vo.setSubtasks(subVOs);
+
+            // 分配耗时：主需求接收 → 首个子任务接收（receive_time 为 E10 推送的业务时间，
+            // 与主需求 receive_time 同时区口径；不依赖 DB CURRENT_TIMESTAMP 自动列）
+            LocalDateTime firstSub = subs.stream()
+                    .map(PmsDemandTrackTaskDO::getReceiveTime)
+                    .filter(Objects::nonNull)
+                    .min(Comparator.naturalOrder())
+                    .orElse(null);
+            if (firstSub == null) {
+                firstSub = subs.stream()
+                        .map(PmsDemandTrackTaskDO::getCreateTime)
+                        .filter(Objects::nonNull)
+                        .min(Comparator.naturalOrder())
+                        .orElse(null);
+            }
+            if (d.getReceiveTime() != null && firstSub != null && firstSub.isAfter(d.getReceiveTime())) {
+                vo.setAllocDuration(formatDuration(Duration.between(d.getReceiveTime(), firstSub)));
+            }
+            // 总耗时：接收 → 完成（未完成 = 接收至今）
+            if (d.getReceiveTime() != null) {
+                LocalDateTime end = d.getCompleteTime() != null ? d.getCompleteTime() : LocalDateTime.now();
+                if (end.isAfter(d.getReceiveTime())) {
+                    String dur = formatDuration(Duration.between(d.getReceiveTime(), end));
+                    vo.setTotalDuration(d.getCompleteTime() != null ? dur : dur + " · 进行中");
+                }
+            }
             list.add(vo);
         }
         return new PageResult<>(list, page.getTotal());
@@ -567,6 +705,26 @@ public class DemandTrackServiceImpl implements DemandTrackService {
     }
 
     // ========== 私有工具 ==========
+
+    /** 时长格式化：'2天3小时' / '6小时' / '45分钟' */
+    private String formatDuration(Duration d) {
+        if (d == null) {
+            return null;
+        }
+        long hours = d.toHours();
+        long days = hours / 24;
+        long remainHours = hours % 24;
+        if (days > 0 && remainHours > 0) {
+            return days + "天" + remainHours + "小时";
+        }
+        if (days > 0) {
+            return days + "天";
+        }
+        if (remainHours > 0) {
+            return remainHours + "小时";
+        }
+        return Math.max(d.toMinutes(), 0) + "分钟";
+    }
 
     /** 子任务 DO → VO（周报看板主需求行展开 / OA 需求跟踪页面共用装配） */
     private DemandTrackTaskVO buildTaskVO(PmsDemandTrackTaskDO t, LocalDate today) {

@@ -23,6 +23,10 @@ export interface TaskVO {
   projectId: string
   /** 所属项目名称（非表字段，周报看板等聚合接口由后端注入） */
   projectName?: string
+  /** 来源类型：'oa' = E10 需求子任务同步生成（任务管理可操作，周报看板以 OA 视角展示） */
+  originType?: string
+  /** 来源关联ID：origin_type='oa' 时 = pms_demand_track_task.id */
+  originTaskId?: string
   stageId?: string
   parentTaskId?: string
   predecessorTaskIds?: string  // 前置任务ID列表(逗号分隔)

@@ -70,4 +70,10 @@ public class DemandTrackPageItemVO {
 
     @Schema(description = "子任务明细")
     private List<DemandTrackTaskVO> subtasks;
+
+    @Schema(description = "分配耗时（接收→首个子任务拆分），如 '2天3小时'/'6小时'/'45分钟'；无子任务为 null")
+    private String allocDuration;
+
+    @Schema(description = "总耗时（接收→完成；未完成=接收至今，带'·进行中'后缀）")
+    private String totalDuration;
 }

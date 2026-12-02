@@ -258,6 +258,18 @@ public class PmsTaskDO extends TenantBaseDO {
      */
     private String reviewPolicy;
 
+    // ==================== 迭代17.2 OA 需求子任务同步（新增） ====================
+
+    /**
+     * 来源类型：'oa' = E10 需求跟踪子任务自动同步生成（任务管理可操作，周报看板以 OA 视角展示）；空 = 普通任务
+     */
+    private String originType;
+
+    /**
+     * 来源关联ID：origin_type='oa' 时 = pms_demand_track_task.id（双向绑定，状态联动回写）
+     */
+    private Long originTaskId;
+
 
     // ==================== 周报看板展示字段（非表字段） ====================
 

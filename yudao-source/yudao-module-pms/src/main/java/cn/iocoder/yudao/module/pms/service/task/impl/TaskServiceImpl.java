@@ -206,6 +206,13 @@ public class TaskServiceImpl implements TaskService {
     @Autowired(required = false)
     private ProjectPermissionService projectPermissionService;
 
+    /**
+     * 需求跟踪子任务 Mapper（迭代17.2 OA 同步）：任务开始执行时回写 OA 跟踪状态。
+     * 失败不影响任务主流程。
+     */
+    @Resource
+    private cn.iocoder.yudao.module.pms.dal.mysql.demandtrack.DemandTrackTaskMapper demandTrackTaskMapper;
+
     // ==================================================================
     // 既有能力
     // ==================================================================
@@ -2724,6 +2731,44 @@ public class TaskServiceImpl implements TaskService {
             return;
         }
         writeTaskChange(taskId, "status_change", oldStatus, newStatus);
+        // 迭代17.2：OA 同步任务开始执行 → 回写 OA 跟踪子任务 started（状态只进不退，失败不影响任务主流程）
+        if ("in_progress".equals(newStatus)) {
+            syncOaTrackStarted(taskId);
+        }
+    }
+
+    /**
+     * OA 同步任务（origin_type='oa'）开始执行时回写需求跟踪子任务：
+     * status=started、开始执行时间=本次流转时间；子任务当前等级已 ≥ started 时幂等跳过。
+     */
+    private void syncOaTrackStarted(Long taskId) {
+        try {
+            PmsTaskDO task = taskMapper.selectById(taskId);
+            if (task == null || !"oa".equals(task.getOriginType()) || task.getOriginTaskId() == null) {
+                return;
+            }
+            cn.iocoder.yudao.module.pms.dal.dataobject.demandtrack.PmsDemandTrackTaskDO sub =
+                    demandTrackTaskMapper.selectById(task.getOriginTaskId());
+            if (sub == null) {
+                return;
+            }
+            // 等级只进不退：当前 received/confirmed 才回写；已 started/completed 幂等跳过
+            String cur = sub.getStatus();
+            if ("started".equals(cur) || "completed".equals(cur)) {
+                return;
+            }
+            cn.iocoder.yudao.module.pms.dal.dataobject.demandtrack.PmsDemandTrackTaskDO up =
+                    new cn.iocoder.yudao.module.pms.dal.dataobject.demandtrack.PmsDemandTrackTaskDO();
+            up.setId(sub.getId());
+            up.setStatus("started");
+            up.setStartTime(LocalDateTime.now());
+            demandTrackTaskMapper.updateById(up);
+            log.info("[TaskSync] 任务开始执行，回写 OA 跟踪子任务: taskId={}, flowNo={}, taskNo={}",
+                    taskId, sub.getFlowNo(), sub.getTaskNo());
+        } catch (Exception e) {
+            // 回写失败不影响任务主流程
+            log.warn("[TaskSync] 任务开始执行回写 OA 跟踪失败: taskId={}", taskId, e);
+        }
     }
 
     private void logProgressChange(Long taskId, Integer oldProgress, Integer newProgress) {

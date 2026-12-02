@@ -55,6 +55,7 @@
         <el-table-column label="任务名称" prop="taskName" min-width="200" show-overflow-tooltip>
           <template #default="{ row }">
             <el-link type="primary" @click.stop="openDetail(row)">{{ row.taskName }}</el-link>
+            <el-tag v-if="row.originType === 'oa'" type="primary" size="small" effect="plain" style="margin-left: 6px">OA同步</el-tag>
             <el-tag v-if="row.isMilestone" type="warning" size="small" effect="plain" style="margin-left: 6px">里程碑</el-tag>
             <el-tag v-if="row.isCriticalPath" type="danger" size="small" effect="plain" style="margin-left: 6px">关键路径</el-tag>
           </template>
