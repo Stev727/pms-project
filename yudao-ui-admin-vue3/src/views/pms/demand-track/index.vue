@@ -157,9 +157,6 @@
       <el-table-column label="接收时间" width="150" align="center">
         <template #default="{ row }">{{ fmtTs(row.receiveTime) }}</template>
       </el-table-column>
-      <el-table-column label="确认时间" width="150" align="center">
-        <template #default="{ row }">{{ fmtTs(row.confirmTime) }}</template>
-      </el-table-column>
       <el-table-column label="开始执行" width="150" align="center">
         <template #default="{ row }">{{ fmtTs(row.startTime) }}</template>
       </el-table-column>
