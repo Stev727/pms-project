@@ -163,6 +163,77 @@
           </div>
         </div>
       </el-card>
+
+      <!-- F 需求任务跟踪（E10 需求提报 ∪ PMS 日常任务） -->
+      <el-card class="section" shadow="never">
+        <template #header>
+          <div class="section-header">
+            <span class="section-title">📮 需求任务跟踪</span>
+            <el-tag type="primary" effect="plain">跟踪中 {{ demandTrackingCount }}</el-tag>
+            <el-tag type="warning" effect="plain">未开始 {{ demandNotStartedCount }}</el-tag>
+            <el-tag type="danger" effect="plain">呆滞超3天 {{ demandStaleCount }}</el-tag>
+            <el-select v-model="demandSourceFilter" size="small" class="demand-filter" placeholder="来源">
+              <el-option label="全部来源" value="all" />
+              <el-option label="OA提报" value="oa" />
+              <el-option label="日常任务" value="daily" />
+            </el-select>
+            <el-select v-model="demandStatusFilter" size="small" class="demand-filter" placeholder="状态">
+              <el-option label="全部状态" value="all" />
+              <el-option label="未开始" value="received" />
+              <el-option label="进行中" value="started" />
+              <el-option label="已完成" value="completed" />
+            </el-select>
+            <span class="section-hint">什么时候接收 · 是否开始执行 · 呆滞多久（超3天标红）</span>
+          </div>
+        </template>
+        <el-empty v-if="filteredDemandTracks.length === 0" description="暂无需求任务跟踪数据" :image-size="60" />
+        <el-table v-else :data="filteredDemandTracks" border stripe size="small">
+          <el-table-column label="来源" width="80" align="center">
+            <template #default="{ row }">
+              <el-tag :type="row.source === 'oa' ? 'primary' : 'success'" size="small" effect="plain">
+                {{ row.source === 'oa' ? 'OA提报' : '日常任务' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="需求 / 任务名称" min-width="220" show-overflow-tooltip>
+            <template #default="{ row }">
+              <el-link v-if="row.source === 'daily'" type="primary" @click="openDemandTask(row)">{{ row.title }}</el-link>
+              <span v-else>{{ row.title }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="接收日期" width="110" align="center">
+            <template #default="{ row }">{{ fmtTsDate(row.receiveTime) }}</template>
+          </el-table-column>
+          <el-table-column label="执行人" width="100" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.executorName || '-' }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="90" align="center">
+            <template #default="{ row }">
+              <el-tag :type="demandStatusTag(row.status)" size="small" effect="plain">
+                {{ demandStatusText(row.status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="开始执行" width="110" align="center">
+            <template #default="{ row }">{{ fmtTsDate(row.startTime) === '-' ? '—' : fmtTsDate(row.startTime) }}</template>
+          </el-table-column>
+          <el-table-column label="呆滞/执行" width="110" align="center">
+            <template #default="{ row }">
+              <span v-if="row.status === 'completed'" class="demand-days muted">
+                执行 {{ row.execDays ?? '—' }} 天
+              </span>
+              <span v-else-if="row.status === 'started'">
+                <b :class="row.stale ? 'demand-days danger' : 'demand-days'">{{ row.stayDays }} 天</b>
+                <span class="demand-days muted">未动 / 已执行{{ row.execDays ?? '—' }}天</span>
+              </span>
+              <b v-else :class="row.stale ? 'demand-days danger' : 'demand-days'">{{ row.stayDays }} 天</b>
+            </template>
+          </el-table-column>
+          <el-table-column label="期望完成" width="105" align="center">
+            <template #default="{ row }">{{ row.expectDate || '-' }}</template>
+          </el-table-column>
+        </el-table>
+      </el-card>
     </div>
 
     <!-- 任务详情抽屉（复用项目详情抽屉，只读为主） -->
@@ -172,6 +243,7 @@
 
 <script setup lang="ts">
 import { getWeeklyReport, getBoardScope, TaskVO, WeeklyReportVO } from '@/api/pms/task'
+import { getDemandTrackList, DemandTrackItemVO } from '@/api/pms/demandTrack'
 import TaskDetailDrawer from '../project-detail/TaskDetailDrawer.vue'
 import TaskBoardCard from '../my-task-board/components/TaskBoardCard.vue'
 import { taskStatusMap, formatDate } from '../pms-utils'
@@ -227,6 +299,49 @@ const historyDelayedShown = computed(
 const lastWeekDueCompletedCount = computed(
   () => (report.lastWeekDue || []).filter((t: any) => t.completeStatus === 'completed').length
 )
+
+// ===== 需求任务跟踪（E10 ∪ 日常任务）=====
+const demandTracks = ref<DemandTrackItemVO[]>([])
+const demandSourceFilter = ref('all')
+const demandStatusFilter = ref('all')
+
+const filteredDemandTracks = computed(() =>
+  (demandTracks.value || []).filter(
+    (d) =>
+      (demandSourceFilter.value === 'all' || d.source === demandSourceFilter.value) &&
+      (demandStatusFilter.value === 'all' || d.status === demandStatusFilter.value)
+  )
+)
+const demandTrackingCount = computed(
+  () => (demandTracks.value || []).filter((d) => d.status !== 'completed').length
+)
+const demandNotStartedCount = computed(
+  () => (demandTracks.value || []).filter((d) => d.status === 'received').length
+)
+const demandStaleCount = computed(
+  () => (demandTracks.value || []).filter((d) => d.stale && d.status !== 'completed').length
+)
+
+const demandStatusText = (s?: string) =>
+  ({ received: '未开始', started: '进行中', completed: '已完成' } as Record<string, string>)[s as string] || s || '-'
+const demandStatusTag = (s?: string) =>
+  ({ received: 'warning', started: 'success', completed: 'info' } as Record<string, string>)[s as string] || 'info'
+
+async function loadDemandTracks(userId?: number) {
+  try {
+    demandTracks.value = ((await getDemandTrackList(
+      userId ? { userId } : undefined
+    )) as DemandTrackItemVO[]) || []
+  } catch (e) {
+    console.error('加载需求任务跟踪失败', e)
+    demandTracks.value = []
+  }
+}
+
+function openDemandTask(row: DemandTrackItemVO) {
+  if (row.source !== 'daily' || !row.bizId) return
+  taskDrawerRef.value?.open({ taskId: row.bizId } as TaskVO)
+}
 const taskDrawerRef = ref()
 const openDetail = (task: TaskVO) => taskDrawerRef.value?.open(task)
 
@@ -238,6 +353,13 @@ const formatChangeValue = (op?: string, v?: string) => {
   return v
 }
 const formatDateTime = (s?: string) => (s ? String(s).replace('T', ' ').slice(0, 16) : '')
+
+// 需求跟踪时间字段兼容 number 时间戳 / ISO 字符串 → YYYY-MM-DD
+const fmtTsDate = (v?: any) => {
+  if (v == null) return '-'
+  const d = new Date(typeof v === 'number' ? v : String(v).replace('T', ' ').replace(/-/g, '/'))
+  return isNaN(d.getTime()) ? '-' : formatDate(d, 'YYYY-MM-DD')
+}
 
 const load = async () => {
   if (!baseDate.value) {
@@ -258,6 +380,8 @@ const load = async () => {
     // 空选择：管理员按「全公司」、其余按「本人」——后端 resolveReportOwners 已处理
     const data = await getWeeklyReport(params)
     Object.assign(report, data || {})
+    // 需求任务跟踪（人员口径与周报一致；全公司视图下仍按本人/首个选中人）
+    await loadDemandTracks(params.userId ? Number(params.userId) || undefined : undefined)
   } catch (e) {
     console.error('加载周报失败', e)
   } finally {
@@ -283,6 +407,22 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.demand-filter {
+  width: 110px;
+  margin-left: 8px;
+}
+.demand-days {
+  font-size: 13px;
+}
+.demand-days.danger {
+  color: #f53f3f;
+}
+.demand-days.muted {
+  color: #909399;
+  font-size: 12px;
+  display: block;
+  line-height: 1.3;
+}
 .section {
   margin-bottom: 16px;
 }

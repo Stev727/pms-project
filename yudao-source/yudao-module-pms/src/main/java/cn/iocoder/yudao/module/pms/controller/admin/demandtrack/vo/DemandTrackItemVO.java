@@ -1,0 +1,54 @@
+package cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo;
+
+import io.swagger.v3.oas.annotations.media.Schema;
+import lombok.Data;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+@Schema(description = "管理后台 - 需求任务跟踪条目 VO（E10 + PMS 日常任务统一口径）")
+@Data
+public class DemandTrackItemVO {
+
+    @Schema(description = "来源: oa（E10需求提报）/ daily（PMS日常任务）")
+    private String source;
+
+    @Schema(description = "业务ID（OA=flowNo / 日常任务=taskId）")
+    private String bizId;
+
+    @Schema(description = "需求/任务名称")
+    private String title;
+
+    @Schema(description = "申请人/创建人")
+    private String applicant;
+
+    @Schema(description = "执行人姓名")
+    private String executorName;
+
+    @Schema(description = "接收时间（E10=接收事件时间 / 日常任务=创建时间）")
+    private LocalDateTime receiveTime;
+
+    @Schema(description = "开始执行时间")
+    private LocalDateTime startTime;
+
+    @Schema(description = "完成时间")
+    private LocalDateTime completeTime;
+
+    @Schema(description = "状态: received(未开始)/started(进行中)/completed(已完成)")
+    private String status;
+
+    @Schema(description = "期望完成日期")
+    private LocalDate expectDate;
+
+    @Schema(description = "呆滞天数（未开始=接收至今；进行中=距最近动静；已完成=0）")
+    private Long stayDays;
+
+    @Schema(description = "执行时长天数（开始执行至今 / 至完成）")
+    private Long execDays;
+
+    @Schema(description = "是否呆滞超阈值（3 天）")
+    private Boolean stale;
+
+    @Schema(description = "执行说明/摘要")
+    private String remark;
+}

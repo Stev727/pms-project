@@ -1,0 +1,354 @@
+package cn.iocoder.yudao.module.pms.service.demandtrack.impl;
+
+import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
+import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackItemVO;
+import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackPushReqVO;
+import cn.iocoder.yudao.module.pms.dal.dataobject.demandtrack.PmsDemandTrackDO;
+import cn.iocoder.yudao.module.pms.dal.dataobject.dingtalk.PmsDingTalkUserDO;
+import cn.iocoder.yudao.module.pms.dal.dataobject.task.PmsTaskDO;
+import cn.iocoder.yudao.module.pms.dal.mysql.demandtrack.DemandTrackMapper;
+import cn.iocoder.yudao.module.pms.dal.mysql.dingtalk.PmsDingTalkUserMapper;
+import cn.iocoder.yudao.module.pms.dal.mysql.task.TaskMapper;
+import cn.iocoder.yudao.module.pms.service.demandtrack.DemandTrackService;
+import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+import javax.annotation.Resource;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+/**
+ * 需求任务跟踪 Service 实现（迭代17）
+ */
+@Slf4j
+@Service
+public class DemandTrackServiceImpl implements DemandTrackService {
+
+    private static final DateTimeFormatter DATE_TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+
+    /** 呆滞阈值（天），超过即标红 */
+    private static final long STALE_DAYS = 3L;
+
+    @Resource
+    private DemandTrackMapper demandTrackMapper;
+    @Resource
+    private PmsDingTalkUserMapper dingTalkUserMapper;
+    @Resource
+    private TaskMapper taskMapper;
+    @Resource
+    private JdbcTemplate jdbcTemplate;
+
+    @Override
+    public boolean handlePush(DemandTrackPushReqVO req) {
+        // E10 推送无登录/租户上下文：固定租户 1 执行（与 PmsDingTalkNotifyJob 同模式）
+        return TenantUtils.execute(1L, () -> doHandlePush(req));
+    }
+
+    private boolean doHandlePush(DemandTrackPushReqVO req) {
+        String event = normalizeEvent(req.getEvent());
+        PmsDemandTrackDO exist = demandTrackMapper.selectByFlowNo(req.getFlowNo());
+        LocalDateTime eventTime = parseDateTime(req.getEventTime());
+        LocalDate applyDate = parseDate(req.getApplyDate());
+        LocalDate expectDate = parseDate(req.getExpectDate());
+
+        // 执行人匹配：工号优先 → 姓名兜底 → 未匹配（executorUserId=null，页面上可见告警）
+        Long executorUserId = resolveExecutorUserId(req.getExecutorJobNo(), req.getExecutorName());
+        if (executorUserId == null) {
+            log.warn("[DemandTrack] 执行人未能匹配到 PMS 用户: flowNo={}, jobNo={}, name={}",
+                    req.getFlowNo(), req.getExecutorJobNo(), req.getExecutorName());
+        }
+
+        if (exist == null) {
+            PmsDemandTrackDO record = new PmsDemandTrackDO();
+            record.setFlowNo(req.getFlowNo());
+            record.setTitle(StrUtil.isNotBlank(req.getTitle()) ? req.getTitle() : req.getFlowNo());
+            record.setApplicant(req.getApplicant());
+            record.setApplyDate(applyDate);
+            record.setExecutorJobNo(req.getExecutorJobNo());
+            record.setExecutorName(req.getExecutorName());
+            record.setExecutorUserId(executorUserId);
+            record.setExpectDate(expectDate);
+            record.setRemark(req.getRemark());
+            record.setStatus(event);
+            fillEventTime(record, event, eventTime, applyDate);
+            demandTrackMapper.insert(record);
+            log.info("[DemandTrack] 新增需求跟踪: flowNo={}, event={}, executor={}",
+                    req.getFlowNo(), event, executorUserId);
+            return true;
+        }
+
+        // 乱序容错：只接受更高等级的事件（completed > started > received）
+        if (eventRank(event) <= eventRank(exist.getStatus())) {
+            log.info("[DemandTrack] 忽略低等级/重复事件: flowNo={}, push={}, current={}",
+                    req.getFlowNo(), event, exist.getStatus());
+            return true;
+        }
+        PmsDemandTrackDO update = new PmsDemandTrackDO();
+        update.setId(exist.getId());
+        update.setStatus(event);
+        update.setExecutorJobNo(req.getExecutorJobNo());
+        update.setExecutorName(req.getExecutorName());
+        update.setExecutorUserId(executorUserId);
+        if (StrUtil.isNotBlank(req.getRemark())) {
+            update.setRemark(req.getRemark());
+        }
+        if (expectDate != null) {
+            update.setExpectDate(expectDate);
+        }
+        // 补事件时间：received 补接收、started 置开始（并兜底接收）、completed 补完成
+        LocalDateTime receive = exist.getReceiveTime() != null ? exist.getReceiveTime()
+                : (applyDate != null ? applyDate.atStartOfDay() : null);
+        LocalDateTime start = "started".equals(event)
+                ? (eventTime != null ? eventTime : exist.getStartTime())
+                : exist.getStartTime();
+        LocalDateTime complete = "completed".equals(event) ? eventTime : exist.getCompleteTime();
+        update.setReceiveTime(receive);
+        update.setStartTime(start);
+        update.setCompleteTime(complete);
+        demandTrackMapper.updateById(update);
+        log.info("[DemandTrack] 更新需求跟踪: flowNo={}, event={}, executor={}",
+                req.getFlowNo(), event, executorUserId);
+        return true;
+    }
+
+    /** yyyy-MM-dd HH:mm:ss → LocalDateTime（失败返回 null，容错不抛） */
+    private LocalDateTime parseDateTime(String s) {
+        if (StrUtil.isBlank(s)) {
+            return null;
+        }
+        try {
+            return LocalDateTime.parse(s.trim(), DATE_TIME_FMT);
+        } catch (Exception e) {
+            log.warn("[DemandTrack] 事件时间格式无法解析: {}", s);
+            return null;
+        }
+    }
+
+    /** yyyy-MM-dd → LocalDate（失败返回 null） */
+    private LocalDate parseDate(String s) {
+        if (StrUtil.isBlank(s)) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(s.trim(), DATE_FMT);
+        } catch (Exception e) {
+            log.warn("[DemandTrack] 日期格式无法解析: {}", s);
+            return null;
+        }
+    }
+
+    @Override
+    public List<DemandTrackItemVO> getTrackList(Long userId) {
+        Long owner = (userId != null) ? userId : SecurityFrameworkUtils.getLoginUserId();
+        if (owner == null) {
+            return new ArrayList<>();
+        }
+        LocalDate today = LocalDate.now();
+        List<DemandTrackItemVO> result = new ArrayList<>();
+
+        // 1. E10 推送记录（执行人=目标用户，全部状态——跟踪中+已完成都展示）
+        for (PmsDemandTrackDO d : demandTrackMapper.selectListByExecutorUserId(owner)) {
+            DemandTrackItemVO vo = new DemandTrackItemVO();
+            vo.setSource("oa");
+            vo.setBizId(d.getFlowNo());
+            vo.setTitle(d.getTitle());
+            vo.setApplicant(d.getApplicant());
+            vo.setExecutorName(d.getExecutorName());
+            vo.setReceiveTime(d.getReceiveTime());
+            vo.setStartTime(d.getStartTime());
+            vo.setCompleteTime(d.getCompleteTime());
+            vo.setExpectDate(d.getExpectDate());
+            vo.setRemark(d.getRemark());
+            vo.setStatus(d.getStatus());
+            fillStayDays(vo, today, d.getUpdateTime() != null ? d.getUpdateTime() : LocalDateTime.now());
+            result.add(vo);
+        }
+
+        // 2. PMS 日常任务（无项目；本人负责或协助）
+        List<PmsTaskDO> dailyTasks = taskMapper.selectList(new LambdaQueryWrapperX<PmsTaskDO>()
+                .isNull(PmsTaskDO::getProjectId)
+                .apply("(main_owner_id = " + owner + " OR (helper_ids IS NOT NULL AND FIND_IN_SET(" + owner + ", helper_ids)))"));
+        if (!dailyTasks.isEmpty()) {
+            // 开始执行时间：任务日志中首次进入 in_progress 的 status_change 时间
+            Map<Long, LocalDateTime> startMap = queryDailyTaskStartTimes(
+                    dailyTasks.stream().map(PmsTaskDO::getTaskId).collect(Collectors.toList()));
+            for (PmsTaskDO t : dailyTasks) {
+                DemandTrackItemVO vo = new DemandTrackItemVO();
+                vo.setSource("daily");
+                vo.setBizId(String.valueOf(t.getTaskId()));
+                vo.setTitle(t.getTaskName());
+                vo.setExecutorName(resolveName(t.getMainOwnerId()));
+                vo.setReceiveTime(t.getCreateTime());
+                vo.setStartTime(startMap.get(t.getTaskId()));
+                String st = t.getCompleteStatus();
+                if ("completed".equals(st) || "completion_pending_review".equals(st)) {
+                    vo.setStatus("completed");
+                    vo.setCompleteTime(t.getUpdateTime());
+                } else if (vo.getStartTime() != null || "in_progress".equals(st) || "pending_accept".equals(st)) {
+                    vo.setStatus("started");
+                } else {
+                    vo.setStatus("received");
+                }
+                vo.setExpectDate(t.getPlanEndDate());
+                fillStayDays(vo, today, t.getUpdateTime() != null ? t.getUpdateTime() : LocalDateTime.now());
+                result.add(vo);
+            }
+        }
+
+        // 排序：跟踪中在前（呆滞降序），已完成在后
+        result.sort((a, b) -> {
+            boolean ca = "completed".equals(a.getStatus());
+            boolean cb = "completed".equals(b.getStatus());
+            if (ca != cb) {
+                return ca ? 1 : -1;
+            }
+            long sa = a.getStayDays() != null ? a.getStayDays() : 0L;
+            long sb = b.getStayDays() != null ? b.getStayDays() : 0L;
+            return Long.compare(sb, sa);
+        });
+        return result;
+    }
+
+    /** 日常任务开始时间：pms_task_log 首次进入 in_progress 的时间 */
+    private Map<Long, LocalDateTime> queryDailyTaskStartTimes(List<Long> taskIds) {
+        Map<Long, LocalDateTime> result = new HashMap<>();
+        if (taskIds == null || taskIds.isEmpty()) {
+            return result;
+        }
+        String in = taskIds.stream().map(String::valueOf).collect(Collectors.joining(","));
+        try {
+            jdbcTemplate.query(
+                    "SELECT task_id, MIN(operation_time) AS st FROM pms_task_log " +
+                            "WHERE operation_type = 'status_change' AND after_value LIKE '%in_progress%' " +
+                            "AND task_id IN (" + in + ") GROUP BY task_id",
+                    rs -> {
+                        result.put(rs.getLong("task_id"), rs.getTimestamp("st") != null
+                                ? rs.getTimestamp("st").toLocalDateTime() : null);
+                    });
+        } catch (Exception e) {
+            log.warn("[DemandTrack] 查询任务开始时间失败（忽略，开始时间显示为空）", e);
+        }
+        return result;
+    }
+
+    private void fillStayDays(DemandTrackItemVO vo, LocalDate today, LocalDateTime lastActiveTime) {
+        LocalDateTime now = LocalDateTime.now();
+        if ("received".equals(vo.getStatus())) {
+            vo.setStayDays(vo.getReceiveTime() != null
+                    ? Duration.between(vo.getReceiveTime(), now).toDays() : 0L);
+        } else if ("started".equals(vo.getStatus())) {
+            vo.setStayDays(lastActiveTime != null ? Duration.between(lastActiveTime, now).toDays() : 0L);
+            vo.setExecDays(vo.getStartTime() != null
+                    ? Duration.between(vo.getStartTime(), now).toDays() : null);
+        } else {
+            vo.setStayDays(0L);
+            vo.setExecDays(vo.getStartTime() != null
+                    ? Duration.between(vo.getStartTime(),
+                            vo.getCompleteTime() != null ? vo.getCompleteTime() : now).toDays() : null);
+        }
+        vo.setStale(!"completed".equals(vo.getStatus())
+                && vo.getStayDays() != null && vo.getStayDays() >= STALE_DAYS);
+    }
+
+    /** 工号匹配 → 姓名兜底 */
+    private Long resolveExecutorUserId(String jobNo, String name) {
+        try {
+            if (StrUtil.isNotBlank(jobNo)) {
+                PmsDingTalkUserDO byJobNo = dingTalkUserMapper.selectOne(
+                        new LambdaQueryWrapperX<PmsDingTalkUserDO>()
+                                .eq(PmsDingTalkUserDO::getJobNumber, jobNo)
+                                .isNotNull(PmsDingTalkUserDO::getUserId));
+                if (byJobNo != null) {
+                    return byJobNo.getUserId();
+                }
+            }
+            if (StrUtil.isNotBlank(name)) {
+                List<PmsDingTalkUserDO> byName = dingTalkUserMapper.selectList(
+                        new LambdaQueryWrapperX<PmsDingTalkUserDO>()
+                                .eq(PmsDingTalkUserDO::getName, name)
+                                .isNotNull(PmsDingTalkUserDO::getUserId));
+                if (byName != null && !byName.isEmpty()) {
+                    if (byName.size() > 1) {
+                        log.warn("[DemandTrack] 姓名匹配到多个钉钉用户，取第一个: name={}, count={}", name, byName.size());
+                    }
+                    return byName.get(0).getUserId();
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[DemandTrack] 执行人匹配异常: jobNo={}, name={}", jobNo, name, e);
+        }
+        return null;
+    }
+
+    private String resolveName(Long userId) {
+        if (userId == null) {
+            return "";
+        }
+        try {
+            List<String> names = jdbcTemplate.queryForList(
+                    "SELECT nickname FROM system_users WHERE id = ? AND deleted = 0", String.class, userId);
+            return names.isEmpty() ? "" : (names.get(0) != null ? names.get(0) : "");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String normalizeEvent(String event) {
+        if (event == null) {
+            return "received";
+        }
+        switch (event.trim().toLowerCase()) {
+            case "started":
+            case "start":
+            case "in_progress":
+                return "started";
+            case "completed":
+            case "complete":
+            case "done":
+                return "completed";
+            default:
+                return "received";
+        }
+    }
+
+    private int eventRank(String status) {
+        if ("completed".equals(status)) {
+            return 3;
+        }
+        if ("started".equals(status)) {
+            return 2;
+        }
+        return 1;
+    }
+
+    private void fillEventTime(PmsDemandTrackDO record, String event, LocalDateTime eventTime, LocalDate applyDate) {
+        if (eventTime == null) {
+            eventTime = LocalDateTime.now();
+        }
+        switch (event) {
+            case "received":
+                record.setReceiveTime(eventTime);
+                break;
+            case "started":
+                record.setStartTime(eventTime);
+                record.setReceiveTime(applyDate != null ? applyDate.atStartOfDay() : eventTime);
+                break;
+            default:
+                record.setCompleteTime(eventTime);
+                record.setReceiveTime(applyDate != null ? applyDate.atStartOfDay() : eventTime);
+                break;
+        }
+    }
+}
