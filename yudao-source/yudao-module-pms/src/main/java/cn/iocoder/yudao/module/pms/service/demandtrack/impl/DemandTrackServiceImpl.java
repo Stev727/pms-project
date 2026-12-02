@@ -1,14 +1,21 @@
 package cn.iocoder.yudao.module.pms.service.demandtrack.impl;
 
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
 import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackItemVO;
+import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackPageItemVO;
+import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackPageReqVO;
 import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackPushReqVO;
+import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackStatsVO;
+import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackTaskVO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.demandtrack.PmsDemandTrackDO;
+import cn.iocoder.yudao.module.pms.dal.dataobject.demandtrack.PmsDemandTrackTaskDO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.dingtalk.PmsDingTalkUserDO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.task.PmsTaskDO;
 import cn.iocoder.yudao.module.pms.dal.mysql.demandtrack.DemandTrackMapper;
+import cn.iocoder.yudao.module.pms.dal.mysql.demandtrack.DemandTrackTaskMapper;
 import cn.iocoder.yudao.module.pms.dal.mysql.dingtalk.PmsDingTalkUserMapper;
 import cn.iocoder.yudao.module.pms.dal.mysql.task.TaskMapper;
 import cn.iocoder.yudao.module.pms.service.demandtrack.DemandTrackService;
@@ -29,7 +36,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * 需求任务跟踪 Service 实现（迭代17）
+ * 需求任务跟踪 Service 实现（迭代17 / 17.1）
  */
 @Slf4j
 @Service
@@ -43,6 +50,8 @@ public class DemandTrackServiceImpl implements DemandTrackService {
 
     @Resource
     private DemandTrackMapper demandTrackMapper;
+    @Resource
+    private DemandTrackTaskMapper demandTrackTaskMapper;
     @Resource
     private PmsDingTalkUserMapper dingTalkUserMapper;
     @Resource
@@ -58,6 +67,16 @@ public class DemandTrackServiceImpl implements DemandTrackService {
 
     private boolean doHandlePush(DemandTrackPushReqVO req) {
         String event = normalizeEvent(req.getEvent());
+        // 带 taskNo = 子任务事件（E10 拆分任务同步）：子任务独立 upsert，不影响主需求状态
+        if (StrUtil.isNotBlank(req.getTaskNo())) {
+            return doHandleTaskPush(req, event);
+        }
+        return doHandleMainPush(req, event);
+    }
+
+    // ========== 主需求事件 ==========
+
+    private boolean doHandleMainPush(DemandTrackPushReqVO req, String event) {
         PmsDemandTrackDO exist = demandTrackMapper.selectByFlowNo(req.getFlowNo());
         LocalDateTime eventTime = parseDateTime(req.getEventTime());
         LocalDate applyDate = parseDate(req.getApplyDate());
@@ -120,34 +139,115 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         demandTrackMapper.updateById(update);
         log.info("[DemandTrack] 更新需求跟踪: flowNo={}, event={}, executor={}",
                 req.getFlowNo(), event, executorUserId);
+
+        // 主任务关闭 → 级联关闭该需求下所有未完成子任务（E10 联动规则）
+        if ("completed".equals(event)) {
+            int closed = cascadeCompleteSubtasks(exist.getId(), complete);
+            if (closed > 0) {
+                log.info("[DemandTrack] 主需求关闭，级联关闭子任务: flowNo={}, count={}", req.getFlowNo(), closed);
+            }
+        }
         return true;
     }
 
-    /** yyyy-MM-dd HH:mm:ss → LocalDateTime（失败返回 null，容错不抛） */
-    private LocalDateTime parseDateTime(String s) {
-        if (StrUtil.isBlank(s)) {
-            return null;
+    /** 主需求关闭时级联：未完成子任务全部置 completed（完成时间取主需求完成时间） */
+    private int cascadeCompleteSubtasks(Long trackId, LocalDateTime completeTime) {
+        List<PmsDemandTrackTaskDO> subs = demandTrackTaskMapper.selectListByTrackIdNotCompleted(trackId);
+        for (PmsDemandTrackTaskDO s : subs) {
+            PmsDemandTrackTaskDO up = new PmsDemandTrackTaskDO();
+            up.setId(s.getId());
+            up.setStatus("completed");
+            up.setCompleteTime(completeTime != null ? completeTime : LocalDateTime.now());
+            demandTrackTaskMapper.updateById(up);
         }
-        try {
-            return LocalDateTime.parse(s.trim(), DATE_TIME_FMT);
-        } catch (Exception e) {
-            log.warn("[DemandTrack] 事件时间格式无法解析: {}", s);
-            return null;
-        }
+        return subs.size();
     }
 
-    /** yyyy-MM-dd → LocalDate（失败返回 null） */
-    private LocalDate parseDate(String s) {
-        if (StrUtil.isBlank(s)) {
-            return null;
+    // ========== 子任务事件（E10 拆分任务同步） ==========
+
+    private boolean doHandleTaskPush(DemandTrackPushReqVO req, String event) {
+        PmsDemandTrackDO main = demandTrackMapper.selectByFlowNo(req.getFlowNo());
+        if (main == null) {
+            // 子任务先于主需求到达（乱序容错）：落主需求壳记录，保证两层数据完整
+            main = new PmsDemandTrackDO();
+            main.setFlowNo(req.getFlowNo());
+            main.setTitle(StrUtil.isNotBlank(req.getTitle()) ? req.getTitle() : req.getFlowNo());
+            main.setApplicant(req.getApplicant());
+            main.setApplyDate(parseDate(req.getApplyDate()));
+            main.setExecutorJobNo(req.getExecutorJobNo());
+            main.setExecutorName(req.getExecutorName());
+            main.setExecutorUserId(resolveExecutorUserId(req.getExecutorJobNo(), req.getExecutorName()));
+            main.setExpectDate(parseDate(req.getExpectDate()));
+            main.setStatus("received");
+            fillEventTime(main, "received", parseDateTime(req.getEventTime()), parseDate(req.getApplyDate()));
+            demandTrackMapper.insert(main);
+            log.warn("[DemandTrack] 子任务先于主需求到达，已落主需求壳记录: flowNo={}", req.getFlowNo());
         }
-        try {
-            return LocalDate.parse(s.trim(), DATE_FMT);
-        } catch (Exception e) {
-            log.warn("[DemandTrack] 日期格式无法解析: {}", s);
-            return null;
+
+        LocalDateTime eventTime = parseDateTime(req.getEventTime());
+        LocalDate expectDate = parseDate(req.getExpectDate());
+        Long executorUserId = resolveExecutorUserId(req.getExecutorJobNo(), req.getExecutorName());
+        if (executorUserId == null) {
+            log.warn("[DemandTrack] 子任务执行人未能匹配到 PMS 用户: flowNo={}, taskNo={}, jobNo={}, name={}",
+                    req.getFlowNo(), req.getTaskNo(), req.getExecutorJobNo(), req.getExecutorName());
         }
+
+        PmsDemandTrackTaskDO exist = demandTrackTaskMapper.selectByTrackIdAndTaskNo(main.getId(), req.getTaskNo());
+        if (exist == null) {
+            PmsDemandTrackTaskDO t = new PmsDemandTrackTaskDO();
+            t.setTrackId(main.getId());
+            t.setFlowNo(req.getFlowNo());
+            t.setTaskNo(req.getTaskNo());
+            t.setTaskName(StrUtil.isNotBlank(req.getTaskName()) ? req.getTaskName() : req.getTaskNo());
+            t.setExecutorJobNo(req.getExecutorJobNo());
+            t.setExecutorName(req.getExecutorName());
+            t.setExecutorUserId(executorUserId);
+            t.setExpectDate(expectDate);
+            t.setRemark(req.getRemark());
+            t.setStatus(event);
+            fillTaskEventTime(t, event, eventTime);
+            demandTrackTaskMapper.insert(t);
+            log.info("[DemandTrack] 新增子任务跟踪: flowNo={}, taskNo={}, event={}, executor={}",
+                    req.getFlowNo(), req.getTaskNo(), event, executorUserId);
+            return true;
+        }
+
+        // 乱序容错：子任务独立按等级只进不退
+        if (eventRank(event) <= eventRank(exist.getStatus())) {
+            log.info("[DemandTrack] 忽略子任务低等级/重复事件: flowNo={}, taskNo={}, push={}, current={}",
+                    req.getFlowNo(), req.getTaskNo(), event, exist.getStatus());
+            return true;
+        }
+        PmsDemandTrackTaskDO up = new PmsDemandTrackTaskDO();
+        up.setId(exist.getId());
+        up.setStatus(event);
+        if (StrUtil.isNotBlank(req.getTaskName())) {
+            up.setTaskName(req.getTaskName());
+        }
+        up.setExecutorJobNo(req.getExecutorJobNo());
+        up.setExecutorName(req.getExecutorName());
+        up.setExecutorUserId(executorUserId);
+        if (expectDate != null) {
+            up.setExpectDate(expectDate);
+        }
+        if (StrUtil.isNotBlank(req.getRemark())) {
+            up.setRemark(req.getRemark());
+        }
+        LocalDateTime receive = exist.getReceiveTime() != null ? exist.getReceiveTime() : eventTime;
+        LocalDateTime start = "started".equals(event)
+                ? (eventTime != null ? eventTime : exist.getStartTime())
+                : exist.getStartTime();
+        LocalDateTime complete = "completed".equals(event) ? eventTime : exist.getCompleteTime();
+        up.setReceiveTime(receive);
+        up.setStartTime(start);
+        up.setCompleteTime(complete);
+        demandTrackTaskMapper.updateById(up);
+        log.info("[DemandTrack] 更新子任务跟踪: flowNo={}, taskNo={}, event={}, executor={}",
+                req.getFlowNo(), req.getTaskNo(), event, executorUserId);
+        return true;
     }
+
+    // ========== 周报看板「需求任务跟踪」区块 ==========
 
     @Override
     public List<DemandTrackItemVO> getTrackList(Long userId) {
@@ -158,7 +258,7 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         LocalDate today = LocalDate.now();
         List<DemandTrackItemVO> result = new ArrayList<>();
 
-        // 1. E10 推送记录（执行人=目标用户，全部状态——跟踪中+已完成都展示）
+        // 1. E10 主需求（执行人=目标用户，全部状态——跟踪中+已完成都展示）
         for (PmsDemandTrackDO d : demandTrackMapper.selectListByExecutorUserId(owner)) {
             DemandTrackItemVO vo = new DemandTrackItemVO();
             vo.setSource("oa");
@@ -174,6 +274,34 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             vo.setStatus(d.getStatus());
             fillStayDays(vo, today, d.getUpdateTime() != null ? d.getUpdateTime() : LocalDateTime.now());
             result.add(vo);
+        }
+
+        // 1.5 E10 子任务（子任务执行人=目标用户：独立成行，标题下带主需求归属）
+        List<PmsDemandTrackTaskDO> subTasks = demandTrackTaskMapper.selectListByExecutorUserId(owner);
+        if (!subTasks.isEmpty()) {
+            Map<Long, String> parentTitles = new HashMap<>();
+            List<PmsDemandTrackDO> parents = demandTrackMapper.selectBatchIds(
+                    subTasks.stream().map(PmsDemandTrackTaskDO::getTrackId).collect(Collectors.toSet()));
+            for (PmsDemandTrackDO p : parents) {
+                parentTitles.put(p.getId(), p.getTitle());
+            }
+            for (PmsDemandTrackTaskDO st : subTasks) {
+                DemandTrackItemVO vo = new DemandTrackItemVO();
+                vo.setSource("oa");
+                vo.setBizId(st.getFlowNo() + "#" + st.getTaskNo());
+                vo.setTaskNo(st.getTaskNo());
+                vo.setTitle(st.getTaskName() != null ? st.getTaskName() : st.getTaskNo());
+                vo.setParentTitle(parentTitles.get(st.getTrackId()));
+                vo.setExecutorName(st.getExecutorName());
+                vo.setReceiveTime(st.getReceiveTime());
+                vo.setStartTime(st.getStartTime());
+                vo.setCompleteTime(st.getCompleteTime());
+                vo.setExpectDate(st.getExpectDate());
+                vo.setRemark(st.getRemark());
+                vo.setStatus(st.getStatus());
+                fillStayDays(vo, today, st.getUpdateTime() != null ? st.getUpdateTime() : LocalDateTime.now());
+                result.add(vo);
+            }
         }
 
         // 2. PMS 日常任务（无项目；本人负责或协助）
@@ -221,6 +349,114 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         return result;
     }
 
+    // ========== OA 需求跟踪页面（全量视角） ==========
+
+    @Override
+    public PageResult<DemandTrackPageItemVO> getDemandTrackPage(DemandTrackPageReqVO req) {
+        PageResult<PmsDemandTrackDO> page = demandTrackMapper.selectPage(req);
+        List<DemandTrackPageItemVO> list = new ArrayList<>();
+        if (page.getList() == null || page.getList().isEmpty()) {
+            return new PageResult<>(list, page.getTotal());
+        }
+        LocalDate today = LocalDate.now();
+
+        // 批量装载子任务明细
+        List<Long> trackIds = page.getList().stream().map(PmsDemandTrackDO::getId).collect(Collectors.toList());
+        Map<Long, List<PmsDemandTrackTaskDO>> subMap = new HashMap<>();
+        for (PmsDemandTrackTaskDO t : demandTrackTaskMapper.selectListByTrackIds(trackIds)) {
+            subMap.computeIfAbsent(t.getTrackId(), k -> new ArrayList<>()).add(t);
+        }
+
+        for (PmsDemandTrackDO d : page.getList()) {
+            DemandTrackPageItemVO vo = new DemandTrackPageItemVO();
+            vo.setId(d.getId());
+            vo.setFlowNo(d.getFlowNo());
+            vo.setTitle(d.getTitle());
+            vo.setApplicant(d.getApplicant());
+            vo.setApplyDate(d.getApplyDate());
+            vo.setExecutorName(d.getExecutorName());
+            vo.setExecutorUserId(d.getExecutorUserId());
+            vo.setStatus(d.getStatus());
+            vo.setReceiveTime(d.getReceiveTime());
+            vo.setStartTime(d.getStartTime());
+            vo.setCompleteTime(d.getCompleteTime());
+            vo.setExpectDate(d.getExpectDate());
+            vo.setRemark(d.getRemark());
+            fillStayDaysFor(vo, today, d.getUpdateTime() != null ? d.getUpdateTime() : LocalDateTime.now());
+
+            List<PmsDemandTrackTaskDO> subs = subMap.getOrDefault(d.getId(), new ArrayList<>());
+            int completed = 0;
+            List<DemandTrackTaskVO> subVOs = new ArrayList<>();
+            for (PmsDemandTrackTaskDO t : subs) {
+                if ("completed".equals(t.getStatus())) {
+                    completed++;
+                }
+                DemandTrackTaskVO tv = new DemandTrackTaskVO();
+                tv.setId(t.getId());
+                tv.setTaskNo(t.getTaskNo());
+                tv.setTaskName(t.getTaskName());
+                tv.setExecutorName(t.getExecutorName());
+                tv.setExecutorUserId(t.getExecutorUserId());
+                tv.setReceiveTime(t.getReceiveTime());
+                tv.setStartTime(t.getStartTime());
+                tv.setCompleteTime(t.getCompleteTime());
+                tv.setStatus(t.getStatus());
+                tv.setExpectDate(t.getExpectDate());
+                tv.setRemark(t.getRemark());
+                fillStayDaysFor(tv, today, t.getUpdateTime() != null ? t.getUpdateTime() : LocalDateTime.now());
+                subVOs.add(tv);
+            }
+            vo.setSubtaskTotal(subs.size());
+            vo.setSubtaskCompleted(completed);
+            vo.setSubtasks(subVOs);
+            list.add(vo);
+        }
+        return new PageResult<>(list, page.getTotal());
+    }
+
+    @Override
+    public DemandTrackStatsVO getDemandTrackStats() {
+        DemandTrackStatsVO vo = new DemandTrackStatsVO();
+        vo.setTotal(demandTrackMapper.selectCount(null));
+        vo.setCompleted(demandTrackMapper.selectCount(
+                new LambdaQueryWrapperX<PmsDemandTrackDO>().eq(PmsDemandTrackDO::getStatus, "completed")));
+        vo.setTracking(demandTrackMapper.selectCount(
+                new LambdaQueryWrapperX<PmsDemandTrackDO>().ne(PmsDemandTrackDO::getStatus, "completed")));
+        vo.setStale(demandTrackMapper.selectCount(
+                new LambdaQueryWrapperX<PmsDemandTrackDO>()
+                        .apply("(status != 'completed' AND ((status = 'received' AND IFNULL(receive_time, create_time) <= NOW() - INTERVAL 3 DAY)"
+                                + " OR (status = 'started' AND update_time <= NOW() - INTERVAL 3 DAY)))")));
+        return vo;
+    }
+
+    // ========== 私有工具 ==========
+
+    /** yyyy-MM-dd HH:mm:ss → LocalDateTime（失败返回 null，容错不抛） */
+    private LocalDateTime parseDateTime(String s) {
+        if (StrUtil.isBlank(s)) {
+            return null;
+        }
+        try {
+            return LocalDateTime.parse(s.trim(), DATE_TIME_FMT);
+        } catch (Exception e) {
+            log.warn("[DemandTrack] 事件时间格式无法解析: {}", s);
+            return null;
+        }
+    }
+
+    /** yyyy-MM-dd → LocalDate（失败返回 null） */
+    private LocalDate parseDate(String s) {
+        if (StrUtil.isBlank(s)) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(s.trim(), DATE_FMT);
+        } catch (Exception e) {
+            log.warn("[DemandTrack] 日期格式无法解析: {}", s);
+            return null;
+        }
+    }
+
     /** 日常任务开始时间：pms_task_log 首次进入 in_progress 的时间 */
     private Map<Long, LocalDateTime> queryDailyTaskStartTimes(List<Long> taskIds) {
         Map<Long, LocalDateTime> result = new HashMap<>();
@@ -244,6 +480,45 @@ public class DemandTrackServiceImpl implements DemandTrackService {
     }
 
     private void fillStayDays(DemandTrackItemVO vo, LocalDate today, LocalDateTime lastActiveTime) {
+        LocalDateTime now = LocalDateTime.now();
+        if ("received".equals(vo.getStatus())) {
+            vo.setStayDays(vo.getReceiveTime() != null
+                    ? Duration.between(vo.getReceiveTime(), now).toDays() : 0L);
+        } else if ("started".equals(vo.getStatus())) {
+            vo.setStayDays(lastActiveTime != null ? Duration.between(lastActiveTime, now).toDays() : 0L);
+            vo.setExecDays(vo.getStartTime() != null
+                    ? Duration.between(vo.getStartTime(), now).toDays() : null);
+        } else {
+            vo.setStayDays(0L);
+            vo.setExecDays(vo.getStartTime() != null
+                    ? Duration.between(vo.getStartTime(),
+                            vo.getCompleteTime() != null ? vo.getCompleteTime() : now).toDays() : null);
+        }
+        vo.setStale(!"completed".equals(vo.getStatus())
+                && vo.getStayDays() != null && vo.getStayDays() >= STALE_DAYS);
+    }
+
+    /** 页面条目（主需求/子任务通用呆滞口径，字段同名） */
+    private void fillStayDaysFor(DemandTrackPageItemVO vo, LocalDate today, LocalDateTime lastActiveTime) {
+        LocalDateTime now = LocalDateTime.now();
+        if ("received".equals(vo.getStatus())) {
+            vo.setStayDays(vo.getReceiveTime() != null
+                    ? Duration.between(vo.getReceiveTime(), now).toDays() : 0L);
+        } else if ("started".equals(vo.getStatus())) {
+            vo.setStayDays(lastActiveTime != null ? Duration.between(lastActiveTime, now).toDays() : 0L);
+            vo.setExecDays(vo.getStartTime() != null
+                    ? Duration.between(vo.getStartTime(), now).toDays() : null);
+        } else {
+            vo.setStayDays(0L);
+            vo.setExecDays(vo.getStartTime() != null
+                    ? Duration.between(vo.getStartTime(),
+                            vo.getCompleteTime() != null ? vo.getCompleteTime() : now).toDays() : null);
+        }
+        vo.setStale(!"completed".equals(vo.getStatus())
+                && vo.getStayDays() != null && vo.getStayDays() >= STALE_DAYS);
+    }
+
+    private void fillStayDaysFor(DemandTrackTaskVO vo, LocalDate today, LocalDateTime lastActiveTime) {
         LocalDateTime now = LocalDateTime.now();
         if ("received".equals(vo.getStatus())) {
             vo.setStayDays(vo.getReceiveTime() != null
@@ -348,6 +623,25 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             default:
                 record.setCompleteTime(eventTime);
                 record.setReceiveTime(applyDate != null ? applyDate.atStartOfDay() : eventTime);
+                break;
+        }
+    }
+
+    private void fillTaskEventTime(PmsDemandTrackTaskDO t, String event, LocalDateTime eventTime) {
+        if (eventTime == null) {
+            eventTime = LocalDateTime.now();
+        }
+        switch (event) {
+            case "received":
+                t.setReceiveTime(eventTime);
+                break;
+            case "started":
+                t.setStartTime(eventTime);
+                t.setReceiveTime(eventTime);
+                break;
+            default:
+                t.setCompleteTime(eventTime);
+                t.setReceiveTime(eventTime);
                 break;
         }
     }

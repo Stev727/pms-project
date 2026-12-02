@@ -1,8 +1,12 @@
 package cn.iocoder.yudao.module.pms.controller.admin.demandtrack;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackItemVO;
+import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackPageItemVO;
+import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackPageReqVO;
 import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackPushReqVO;
+import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackStatsVO;
 import cn.iocoder.yudao.module.pms.service.demandtrack.DemandTrackService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -60,5 +64,21 @@ public class DemandTrackController {
     public CommonResult<List<DemandTrackItemVO>> getTrackList(
             @RequestParam(value = "userId", required = false) Long userId) {
         return success(demandTrackService.getTrackList(userId));
+    }
+
+    // ========== OA 需求跟踪独立页面（全量视角，迭代17.1） ==========
+
+    @GetMapping("/page")
+    @Operation(summary = "OA 需求跟踪分页（主需求 + 子任务明细 + 进度聚合）")
+    @PreAuthorize("@ss.hasPermission('pms:demand-track:query')")
+    public CommonResult<PageResult<DemandTrackPageItemVO>> getDemandTrackPage(@Valid DemandTrackPageReqVO req) {
+        return success(demandTrackService.getDemandTrackPage(req));
+    }
+
+    @GetMapping("/stats")
+    @Operation(summary = "OA 需求跟踪统计（累计接收/跟踪中/呆滞超3天/已完成）")
+    @PreAuthorize("@ss.hasPermission('pms:demand-track:query')")
+    public CommonResult<DemandTrackStatsVO> getDemandTrackStats() {
+        return success(demandTrackService.getDemandTrackStats());
     }
 }

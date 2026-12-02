@@ -51,4 +51,10 @@ public class DemandTrackItemVO {
 
     @Schema(description = "执行说明/摘要")
     private String remark;
+
+    @Schema(description = "子任务编号（OA 子任务行非空）")
+    private String taskNo;
+
+    @Schema(description = "主需求标题（OA 子任务行非空，用于展示归属）")
+    private String parentTitle;
 }

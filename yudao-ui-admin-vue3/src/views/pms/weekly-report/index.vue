@@ -198,7 +198,10 @@
           <el-table-column label="需求 / 任务名称" min-width="220" show-overflow-tooltip>
             <template #default="{ row }">
               <el-link v-if="row.source === 'daily'" type="primary" @click="openDemandTask(row)">{{ row.title }}</el-link>
-              <span v-else>{{ row.title }}</span>
+              <template v-else>
+                <span>{{ row.title }}</span>
+                <div v-if="row.taskNo" class="demand-parent">└ 主需求：{{ row.parentTitle || row.bizId }}</div>
+              </template>
             </template>
           </el-table-column>
           <el-table-column label="接收日期" width="110" align="center">
@@ -422,6 +425,11 @@ onMounted(async () => {
   font-size: 12px;
   display: block;
   line-height: 1.3;
+}
+.demand-parent {
+  color: #86909c;
+  font-size: 12px;
+  line-height: 1.4;
 }
 .section {
   margin-bottom: 16px;

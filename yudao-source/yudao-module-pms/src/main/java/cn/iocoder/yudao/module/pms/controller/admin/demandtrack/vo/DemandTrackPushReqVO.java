@@ -40,4 +40,10 @@ public class DemandTrackPushReqVO {
 
     @Schema(description = "执行说明/方案摘要")
     private String remark;
+
+    @Schema(description = "子任务编号（带此字段=子任务事件：E10 拆分任务/子任务进度推送）", example = "TASK-001")
+    private String taskNo;
+
+    @Schema(description = "子任务名称（子任务 received 事件必传，后续事件可不传）", example = "权限方案设计")
+    private String taskName;
 }

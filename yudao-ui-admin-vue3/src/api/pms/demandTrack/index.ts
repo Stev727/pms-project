@@ -16,9 +16,80 @@ export interface DemandTrackItemVO {
   execDays?: number | null // 执行时长天数
   stale?: boolean // 呆滞超阈值(3天)
   remark?: string // 执行说明
+  taskNo?: string // 子任务编号（OA 子任务行非空）
+  parentTitle?: string // 主需求标题（OA 子任务行非空）
+}
+
+// OA 需求子任务明细（E10 拆分任务推送）
+export interface DemandTrackTaskVO {
+  id?: number
+  taskNo?: string
+  taskName?: string
+  executorName?: string
+  executorUserId?: number | null
+  receiveTime?: string
+  startTime?: string
+  completeTime?: string
+  status?: 'received' | 'started' | 'completed'
+  expectDate?: string
+  stayDays?: number
+  execDays?: number | null
+  stale?: boolean
+  remark?: string
+}
+
+// OA 需求跟踪页面条目（主需求 + 子任务明细）
+export interface DemandTrackPageItemVO {
+  id?: number
+  flowNo?: string
+  title?: string
+  applicant?: string
+  applyDate?: string
+  executorName?: string
+  executorUserId?: number | null
+  status?: 'received' | 'started' | 'completed'
+  receiveTime?: string
+  startTime?: string
+  completeTime?: string
+  expectDate?: string
+  remark?: string
+  stayDays?: number
+  execDays?: number | null
+  stale?: boolean
+  subtaskTotal?: number
+  subtaskCompleted?: number
+  subtasks?: DemandTrackTaskVO[]
+}
+
+// OA 需求跟踪统计
+export interface DemandTrackStatsVO {
+  total?: number
+  tracking?: number
+  stale?: number
+  completed?: number
+}
+
+// OA 需求跟踪页面分页查询参数
+export interface DemandTrackPageParams {
+  pageNo?: number
+  pageSize?: number
+  keyword?: string
+  status?: string // received/started/completed/stale
+  executorUserId?: number
+  applicant?: string
 }
 
 // 周报看板「需求任务跟踪」区块数据
 export const getDemandTrackList = (params?: { userId?: number }) => {
   return request.get({ url: '/pms/demand-track/track-list', params })
+}
+
+// OA 需求跟踪页面：分页（主需求 + 子任务明细）
+export const getDemandTrackPage = (params?: DemandTrackPageParams) => {
+  return request.get({ url: '/pms/demand-track/page', params })
+}
+
+// OA 需求跟踪页面：统计卡
+export const getDemandTrackStats = () => {
+  return request.get({ url: '/pms/demand-track/stats' })
 }
