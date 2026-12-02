@@ -77,6 +77,11 @@ public class PmsDemandTrackDO extends TenantBaseDO {
     private LocalDateTime receiveTime;
 
     /**
+     * 负责人确认时间（主负责人在 OA 上确认的时间）
+     */
+    private LocalDateTime confirmTime;
+
+    /**
      * 开始执行时间
      */
     private LocalDateTime startTime;

@@ -31,7 +31,7 @@ public class DemandTrackPushReqVO {
     @Schema(description = "期望完成日期 yyyy-MM-dd", example = "2026-11-28")
     private String expectDate;
 
-    @Schema(description = "事件类型: received(已接收)/started(开始执行)/completed(已完成)", requiredMode = Schema.RequiredMode.REQUIRED, example = "received")
+    @Schema(description = "事件类型: received(已接收)/confirmed(负责人确认)/started(开始执行)/completed(已完成)", requiredMode = Schema.RequiredMode.REQUIRED, example = "received")
     @NotBlank(message = "事件类型不能为空")
     private String event;
 

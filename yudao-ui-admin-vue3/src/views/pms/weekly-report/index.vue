@@ -124,6 +124,7 @@
             <el-select v-model="demandStatusFilter" size="small" class="demand-filter" placeholder="状态">
               <el-option label="全部状态" value="all" />
               <el-option label="未开始" value="received" />
+              <el-option label="已确认" value="confirmed" />
               <el-option label="进行中" value="started" />
               <el-option label="已完成" value="completed" />
             </el-select>
@@ -150,6 +151,9 @@
           </el-table-column>
           <el-table-column label="接收日期" width="110" align="center">
             <template #default="{ row }">{{ fmtTsDate(row.receiveTime) }}</template>
+          </el-table-column>
+          <el-table-column label="确认时间" width="110" align="center">
+            <template #default="{ row }">{{ fmtTsDate(row.confirmTime) === '-' ? '—' : fmtTsDate(row.confirmTime) }}</template>
           </el-table-column>
           <el-table-column label="执行人" width="100" show-overflow-tooltip>
             <template #default="{ row }">{{ row.executorName || '-' }}</template>
@@ -326,9 +330,9 @@ const demandStaleCount = computed(
 )
 
 const demandStatusText = (s?: string) =>
-  ({ received: '未开始', started: '进行中', completed: '已完成' } as Record<string, string>)[s as string] || s || '-'
+  ({ received: '未开始', confirmed: '已确认', started: '进行中', completed: '已完成' } as Record<string, string>)[s as string] || s || '-'
 const demandStatusTag = (s?: string) =>
-  ({ received: 'warning', started: 'success', completed: 'info' } as Record<string, string>)[s as string] || 'info'
+  ({ received: 'warning', confirmed: 'primary', started: 'success', completed: 'info' } as Record<string, string>)[s as string] || 'info'
 
 async function loadDemandTracks(userId?: number) {
   try {

@@ -28,6 +28,9 @@ public class DemandTrackTaskVO {
     @Schema(description = "接收时间")
     private LocalDateTime receiveTime;
 
+    @Schema(description = "负责人确认时间")
+    private LocalDateTime confirmTime;
+
     @Schema(description = "开始执行时间")
     private LocalDateTime startTime;
 

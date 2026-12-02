@@ -32,9 +32,9 @@ public interface DemandTrackMapper extends BaseMapperX<PmsDemandTrackDO> {
             w.like(PmsDemandTrackDO::getApplicant, req.getApplicant());
         }
         if ("stale".equals(req.getStatus())) {
-            // 呆滞：未完成且 3 天无动静（received=距接收；started=距最近动静），与行内呆滞口径一致
+            // 呆滞：未完成且 3 天无动静（received=距接收；confirmed/started=距最近动静），与行内呆滞口径一致
             w.apply("(status != 'completed' AND ((status = 'received' AND IFNULL(receive_time, create_time) <= NOW() - INTERVAL 3 DAY)"
-                    + " OR (status = 'started' AND update_time <= NOW() - INTERVAL 3 DAY)))");
+                    + " OR (status IN ('confirmed','started') AND update_time <= NOW() - INTERVAL 3 DAY)))");
         } else if (StrUtil.isNotBlank(req.getStatus())) {
             w.eq(PmsDemandTrackDO::getStatus, req.getStatus());
         }

@@ -28,6 +28,9 @@ public class DemandTrackItemVO {
     @Schema(description = "接收时间（E10=接收事件时间 / 日常任务=创建时间）")
     private LocalDateTime receiveTime;
 
+    @Schema(description = "负责人确认时间（OA 上负责人接收确认的时间）")
+    private LocalDateTime confirmTime;
+
     @Schema(description = "开始执行时间")
     private LocalDateTime startTime;
 

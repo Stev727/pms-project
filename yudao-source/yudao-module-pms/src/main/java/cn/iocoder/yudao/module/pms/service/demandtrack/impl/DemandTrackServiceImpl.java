@@ -135,14 +135,18 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         if (expectDate != null) {
             update.setExpectDate(expectDate);
         }
-        // 补事件时间：received 补接收、started 置开始（并兜底接收）、completed 补完成
+        // 补事件时间：received 补接收、confirmed 置确认、started 置开始（并兜底接收）、completed 补完成
         LocalDateTime receive = exist.getReceiveTime() != null ? exist.getReceiveTime()
                 : (applyDate != null ? applyDate.atStartOfDay() : null);
+        LocalDateTime confirm = "confirmed".equals(event)
+                ? (eventTime != null ? eventTime : exist.getConfirmTime())
+                : exist.getConfirmTime();
         LocalDateTime start = "started".equals(event)
                 ? (eventTime != null ? eventTime : exist.getStartTime())
                 : exist.getStartTime();
         LocalDateTime complete = "completed".equals(event) ? eventTime : exist.getCompleteTime();
         update.setReceiveTime(receive);
+        update.setConfirmTime(confirm);
         update.setStartTime(start);
         update.setCompleteTime(complete);
         demandTrackMapper.updateById(update);
@@ -311,11 +315,15 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             up.setRemark(req.getRemark());
         }
         LocalDateTime receive = exist.getReceiveTime() != null ? exist.getReceiveTime() : eventTime;
+        LocalDateTime confirm = "confirmed".equals(event)
+                ? (eventTime != null ? eventTime : exist.getConfirmTime())
+                : exist.getConfirmTime();
         LocalDateTime start = "started".equals(event)
                 ? (eventTime != null ? eventTime : exist.getStartTime())
                 : exist.getStartTime();
         LocalDateTime complete = "completed".equals(event) ? eventTime : exist.getCompleteTime();
         up.setReceiveTime(receive);
+        up.setConfirmTime(confirm);
         up.setStartTime(start);
         up.setCompleteTime(complete);
         demandTrackTaskMapper.updateById(up);
@@ -344,6 +352,7 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             vo.setApplicant(d.getApplicant());
             vo.setExecutorName(d.getExecutorName());
             vo.setReceiveTime(d.getReceiveTime());
+            vo.setConfirmTime(d.getConfirmTime());
             vo.setStartTime(d.getStartTime());
             vo.setCompleteTime(d.getCompleteTime());
             vo.setExpectDate(d.getExpectDate());
@@ -371,6 +380,7 @@ public class DemandTrackServiceImpl implements DemandTrackService {
                 vo.setParentTitle(parentTitles.get(st.getTrackId()));
                 vo.setExecutorName(st.getExecutorName());
                 vo.setReceiveTime(st.getReceiveTime());
+                vo.setConfirmTime(st.getConfirmTime());
                 vo.setStartTime(st.getStartTime());
                 vo.setCompleteTime(st.getCompleteTime());
                 vo.setExpectDate(st.getExpectDate());
@@ -455,6 +465,7 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             vo.setExecutorUserId(d.getExecutorUserId());
             vo.setStatus(d.getStatus());
             vo.setReceiveTime(d.getReceiveTime());
+            vo.setConfirmTime(d.getConfirmTime());
             vo.setStartTime(d.getStartTime());
             vo.setCompleteTime(d.getCompleteTime());
             vo.setExpectDate(d.getExpectDate());
@@ -475,6 +486,7 @@ public class DemandTrackServiceImpl implements DemandTrackService {
                 tv.setExecutorName(t.getExecutorName());
                 tv.setExecutorUserId(t.getExecutorUserId());
                 tv.setReceiveTime(t.getReceiveTime());
+                tv.setConfirmTime(t.getConfirmTime());
                 tv.setStartTime(t.getStartTime());
                 tv.setCompleteTime(t.getCompleteTime());
                 tv.setStatus(t.getStatus());
@@ -502,7 +514,7 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         vo.setStale(demandTrackMapper.selectCount(
                 new LambdaQueryWrapperX<PmsDemandTrackDO>()
                         .apply("(status != 'completed' AND ((status = 'received' AND IFNULL(receive_time, create_time) <= NOW() - INTERVAL 3 DAY)"
-                                + " OR (status = 'started' AND update_time <= NOW() - INTERVAL 3 DAY)))")));
+                                + " OR (status IN ('confirmed','started') AND update_time <= NOW() - INTERVAL 3 DAY)))")));
         return vo;
     }
 
@@ -561,6 +573,8 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         if ("received".equals(vo.getStatus())) {
             vo.setStayDays(vo.getReceiveTime() != null
                     ? Duration.between(vo.getReceiveTime(), now).toDays() : 0L);
+        } else if ("confirmed".equals(vo.getStatus())) {
+            vo.setStayDays(lastActiveTime != null ? Duration.between(lastActiveTime, now).toDays() : 0L);
         } else if ("started".equals(vo.getStatus())) {
             vo.setStayDays(lastActiveTime != null ? Duration.between(lastActiveTime, now).toDays() : 0L);
             vo.setExecDays(vo.getStartTime() != null
@@ -581,6 +595,8 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         if ("received".equals(vo.getStatus())) {
             vo.setStayDays(vo.getReceiveTime() != null
                     ? Duration.between(vo.getReceiveTime(), now).toDays() : 0L);
+        } else if ("confirmed".equals(vo.getStatus())) {
+            vo.setStayDays(lastActiveTime != null ? Duration.between(lastActiveTime, now).toDays() : 0L);
         } else if ("started".equals(vo.getStatus())) {
             vo.setStayDays(lastActiveTime != null ? Duration.between(lastActiveTime, now).toDays() : 0L);
             vo.setExecDays(vo.getStartTime() != null
@@ -600,6 +616,8 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         if ("received".equals(vo.getStatus())) {
             vo.setStayDays(vo.getReceiveTime() != null
                     ? Duration.between(vo.getReceiveTime(), now).toDays() : 0L);
+        } else if ("confirmed".equals(vo.getStatus())) {
+            vo.setStayDays(lastActiveTime != null ? Duration.between(lastActiveTime, now).toDays() : 0L);
         } else if ("started".equals(vo.getStatus())) {
             vo.setStayDays(lastActiveTime != null ? Duration.between(lastActiveTime, now).toDays() : 0L);
             vo.setExecDays(vo.getStartTime() != null
@@ -662,6 +680,11 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             return "received";
         }
         switch (event.trim().toLowerCase()) {
+            case "confirmed":
+            case "confirm":
+            case "acknowledged":
+            case "ack":
+                return "confirmed";
             case "started":
             case "start":
             case "in_progress":
@@ -675,11 +698,15 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         }
     }
 
+    /** 状态等级：received(1) → confirmed(2) → started(3) → completed(4)，只进不退 */
     private int eventRank(String status) {
         if ("completed".equals(status)) {
-            return 3;
+            return 4;
         }
         if ("started".equals(status)) {
+            return 3;
+        }
+        if ("confirmed".equals(status)) {
             return 2;
         }
         return 1;
@@ -691,6 +718,10 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         }
         switch (event) {
             case "received":
+                record.setReceiveTime(eventTime);
+                break;
+            case "confirmed":
+                record.setConfirmTime(eventTime);
                 record.setReceiveTime(eventTime);
                 break;
             case "started":
@@ -710,6 +741,10 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         }
         switch (event) {
             case "received":
+                t.setReceiveTime(eventTime);
+                break;
+            case "confirmed":
+                t.setConfirmTime(eventTime);
                 t.setReceiveTime(eventTime);
                 break;
             case "started":

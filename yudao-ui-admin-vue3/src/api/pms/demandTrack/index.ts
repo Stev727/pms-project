@@ -8,9 +8,10 @@ export interface DemandTrackItemVO {
   applicant?: string // 申请人/创建人
   executorName?: string // 执行人
   receiveTime?: string // 接收时间
+  confirmTime?: string // 负责人确认时间
   startTime?: string // 开始执行时间
   completeTime?: string // 完成时间
-  status?: 'received' | 'started' | 'completed' // 未开始/进行中/已完成
+  status?: 'received' | 'confirmed' | 'started' | 'completed' // 未开始/已确认/进行中/已完成
   expectDate?: string // 期望完成日期
   stayDays?: number // 呆滞天数
   execDays?: number | null // 执行时长天数
@@ -28,9 +29,10 @@ export interface DemandTrackTaskVO {
   executorName?: string
   executorUserId?: number | null
   receiveTime?: string
+  confirmTime?: string
   startTime?: string
   completeTime?: string
-  status?: 'received' | 'started' | 'completed'
+  status?: 'received' | 'confirmed' | 'started' | 'completed'
   expectDate?: string
   stayDays?: number
   execDays?: number | null
@@ -49,6 +51,7 @@ export interface DemandTrackPageItemVO {
   executorUserId?: number | null
   status?: 'received' | 'started' | 'completed'
   receiveTime?: string
+  confirmTime?: string
   startTime?: string
   completeTime?: string
   expectDate?: string
