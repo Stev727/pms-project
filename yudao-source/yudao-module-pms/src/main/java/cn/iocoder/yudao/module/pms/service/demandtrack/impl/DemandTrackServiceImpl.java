@@ -254,10 +254,13 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             t.setFlowNo(req.getFlowNo());
             t.setTaskNo(req.getTaskNo());
             t.setTaskName(StrUtil.isNotBlank(req.getTaskName()) ? req.getTaskName() : req.getTaskNo());
+            t.setRowNo(req.getRowNo());
             t.setExecutorJobNo(req.getExecutorJobNo());
             t.setExecutorName(req.getExecutorName());
             t.setExecutorUserId(executorUserId);
             t.setExpectDate(expectDate);
+            t.setPlanStartDate(parsePlanDate(req.getPlanStartDate()));
+            t.setPlanEndDate(parsePlanDate(req.getPlanEndDate()));
             t.setRemark(req.getRemark());
             t.setStatus(event);
             fillTaskEventTime(t, event, eventTime);
@@ -278,6 +281,10 @@ public class DemandTrackServiceImpl implements DemandTrackService {
                 patch.setTaskName(req.getTaskName());
                 changed = true;
             }
+            if (StrUtil.isNotBlank(req.getRowNo())) {
+                patch.setRowNo(req.getRowNo());
+                changed = true;
+            }
             if (StrUtil.isNotBlank(req.getExecutorJobNo()) || StrUtil.isNotBlank(req.getExecutorName())) {
                 patch.setExecutorJobNo(req.getExecutorJobNo());
                 patch.setExecutorName(req.getExecutorName());
@@ -286,6 +293,14 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             }
             if (expectDate != null) {
                 patch.setExpectDate(expectDate);
+                changed = true;
+            }
+            if (parsePlanDate(req.getPlanStartDate()) != null) {
+                patch.setPlanStartDate(parsePlanDate(req.getPlanStartDate()));
+                changed = true;
+            }
+            if (parsePlanDate(req.getPlanEndDate()) != null) {
+                patch.setPlanEndDate(parsePlanDate(req.getPlanEndDate()));
                 changed = true;
             }
             if (StrUtil.isNotBlank(req.getRemark())) {
@@ -305,11 +320,20 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         if (StrUtil.isNotBlank(req.getTaskName())) {
             up.setTaskName(req.getTaskName());
         }
+        if (StrUtil.isNotBlank(req.getRowNo())) {
+            up.setRowNo(req.getRowNo());
+        }
         up.setExecutorJobNo(req.getExecutorJobNo());
         up.setExecutorName(req.getExecutorName());
         up.setExecutorUserId(executorUserId);
         if (expectDate != null) {
             up.setExpectDate(expectDate);
+        }
+        if (parsePlanDate(req.getPlanStartDate()) != null) {
+            up.setPlanStartDate(parsePlanDate(req.getPlanStartDate()));
+        }
+        if (parsePlanDate(req.getPlanEndDate()) != null) {
+            up.setPlanEndDate(parsePlanDate(req.getPlanEndDate()));
         }
         if (StrUtil.isNotBlank(req.getRemark())) {
             up.setRemark(req.getRemark());
@@ -482,11 +506,14 @@ public class DemandTrackServiceImpl implements DemandTrackService {
                 DemandTrackTaskVO tv = new DemandTrackTaskVO();
                 tv.setId(t.getId());
                 tv.setTaskNo(t.getTaskNo());
+                tv.setRowNo(t.getRowNo());
                 tv.setTaskName(t.getTaskName());
                 tv.setExecutorName(t.getExecutorName());
                 tv.setExecutorUserId(t.getExecutorUserId());
                 tv.setReceiveTime(t.getReceiveTime());
                 tv.setConfirmTime(t.getConfirmTime());
+                tv.setPlanStartDate(t.getPlanStartDate());
+                tv.setPlanEndDate(t.getPlanEndDate());
                 tv.setStartTime(t.getStartTime());
                 tv.setCompleteTime(t.getCompleteTime());
                 tv.setStatus(t.getStatus());
@@ -544,6 +571,19 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             log.warn("[DemandTrack] 日期格式无法解析: {}", s);
             return null;
         }
+    }
+
+    /** 预计开始/结束时间：兼容 yyyy-MM-dd 与 yyyy-MM-dd HH:mm:ss 两种格式 → LocalDate */
+    private LocalDate parsePlanDate(String s) {
+        if (StrUtil.isBlank(s)) {
+            return null;
+        }
+        LocalDate d = parseDate(s);
+        if (d != null) {
+            return d;
+        }
+        LocalDateTime dt = parseDateTime(s);
+        return dt != null ? dt.toLocalDate() : null;
     }
 
     /** 日常任务开始时间：pms_task_log 首次进入 in_progress 的时间 */

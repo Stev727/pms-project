@@ -25,11 +25,14 @@ export interface DemandTrackItemVO {
 export interface DemandTrackTaskVO {
   id?: number
   taskNo?: string
+  rowNo?: string // OA 行项目号
   taskName?: string
   executorName?: string
   executorUserId?: number | null
   receiveTime?: string
   confirmTime?: string
+  planStartDate?: string // 预计开始时间
+  planEndDate?: string // 预计结束时间
   startTime?: string
   completeTime?: string
   status?: 'received' | 'confirmed' | 'started' | 'completed'

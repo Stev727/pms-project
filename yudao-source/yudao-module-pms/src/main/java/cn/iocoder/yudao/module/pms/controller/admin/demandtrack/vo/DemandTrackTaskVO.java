@@ -16,6 +16,9 @@ public class DemandTrackTaskVO {
     @Schema(description = "子任务编号（E10）")
     private String taskNo;
 
+    @Schema(description = "OA 行项目号")
+    private String rowNo;
+
     @Schema(description = "子任务名称")
     private String taskName;
 
@@ -30,6 +33,12 @@ public class DemandTrackTaskVO {
 
     @Schema(description = "负责人确认时间")
     private LocalDateTime confirmTime;
+
+    @Schema(description = "预计开始时间")
+    private LocalDate planStartDate;
+
+    @Schema(description = "预计结束时间")
+    private LocalDate planEndDate;
 
     @Schema(description = "开始执行时间")
     private LocalDateTime startTime;

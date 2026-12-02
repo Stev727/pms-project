@@ -86,7 +86,10 @@
               该需求暂无 E10 拆分子任务
             </div>
             <el-table v-else :data="row.subtasks" border size="small" class="subtask-table">
-              <el-table-column label="子任务名称" prop="taskName" min-width="200" show-overflow-tooltip />
+              <el-table-column label="行号" width="60" align="center">
+                <template #default="{ row: t }">{{ t.rowNo || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="子任务名称" prop="taskName" min-width="180" show-overflow-tooltip />
               <el-table-column label="执行人" width="100" align="center">
                 <template #default="{ row: t }">{{ t.executorName || '-' }}</template>
               </el-table-column>
@@ -99,6 +102,12 @@
               </el-table-column>
               <el-table-column label="确认时间" width="150" align="center">
                 <template #default="{ row: t }">{{ fmtTs(t.confirmTime) }}</template>
+              </el-table-column>
+              <el-table-column label="预计开始" width="100" align="center">
+                <template #default="{ row: t }">{{ fmtDay(t.planStartDate) }}</template>
+              </el-table-column>
+              <el-table-column label="预计结束" width="100" align="center">
+                <template #default="{ row: t }">{{ fmtDay(t.planEndDate) }}</template>
               </el-table-column>
               <el-table-column label="开始执行" width="150" align="center">
                 <template #default="{ row: t }">{{ fmtTs(t.startTime) }}</template>
@@ -232,6 +241,13 @@ const fmtTs = (v?: any) => {
   if (v == null) return '—'
   const d = new Date(typeof v === 'number' ? v : String(v).replace('T', ' ').replace(/-/g, '/'))
   return isNaN(d.getTime()) ? '—' : formatDate(d, 'YYYY-MM-DD HH:mm')
+}
+
+// 日期字段兼容 number 时间戳 / ISO 字符串 → YYYY-MM-DD
+const fmtDay = (v?: any) => {
+  if (v == null) return '—'
+  const d = new Date(typeof v === 'number' ? v : String(v).replace('T', ' ').replace(/-/g, '/'))
+  return isNaN(d.getTime()) ? '—' : formatDate(d, 'YYYY-MM-DD')
 }
 
 const loadList = async () => {

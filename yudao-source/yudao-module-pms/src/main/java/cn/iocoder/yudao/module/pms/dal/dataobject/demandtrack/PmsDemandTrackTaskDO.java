@@ -39,6 +39,11 @@ public class PmsDemandTrackTaskDO extends TenantBaseDO {
     private String taskNo;
 
     /**
+     * OA 行项目号（明细行号，展示用）
+     */
+    private String rowNo;
+
+    /**
      * 子任务名称
      */
     private String taskName;
@@ -82,6 +87,16 @@ public class PmsDemandTrackTaskDO extends TenantBaseDO {
      * 负责人确认时间（OA 上各模块负责人做接收确认的时间）
      */
     private LocalDateTime confirmTime;
+
+    /**
+     * 预计开始时间（E10 明细行计划开始）
+     */
+    private LocalDate planStartDate;
+
+    /**
+     * 预计结束时间（E10 明细行计划结束）
+     */
+    private LocalDate planEndDate;
 
     /**
      * 开始执行时间

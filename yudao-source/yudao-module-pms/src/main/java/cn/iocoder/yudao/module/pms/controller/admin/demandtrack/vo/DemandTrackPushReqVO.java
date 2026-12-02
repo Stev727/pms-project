@@ -46,4 +46,13 @@ public class DemandTrackPushReqVO {
 
     @Schema(description = "子任务名称（子任务 received 事件必传，后续事件可不传）", example = "权限方案设计")
     private String taskName;
+
+    @Schema(description = "OA 行项目号（明细行号）", example = "1")
+    private String rowNo;
+
+    @Schema(description = "预计开始时间 yyyy-MM-dd（或 yyyy-MM-dd HH:mm:ss），拆分子任务时传；负责人确认时如有变动也传", example = "2026-12-03")
+    private String planStartDate;
+
+    @Schema(description = "预计结束时间 yyyy-MM-dd（或 yyyy-MM-dd HH:mm:ss），拆分子任务时传；负责人确认时如有变动也传", example = "2026-12-06")
+    private String planEndDate;
 }
