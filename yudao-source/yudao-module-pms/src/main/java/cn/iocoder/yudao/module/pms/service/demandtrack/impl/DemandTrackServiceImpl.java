@@ -112,11 +112,21 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         if (eventRank(event) <= eventRank(exist.getStatus())) {
             log.info("[DemandTrack] 忽略低等级/重复事件: flowNo={}, push={}, current={}",
                     req.getFlowNo(), event, exist.getStatus());
+            // 幂等忽略不等于不补数据：记录缺标题（壳记录，标题=流程编号兜底）或执行人未匹配时，用本次推送回填
+            backfillShellRecord(exist, req, applyDate, expectDate);
             return true;
         }
         PmsDemandTrackDO update = new PmsDemandTrackDO();
         update.setId(exist.getId());
         update.setStatus(event);
+        // 标题回填：已有标题是兜底值（空或=流程编号）且本次携带标题时，覆盖
+        if (StrUtil.isNotBlank(req.getTitle())
+                && (StrUtil.isBlank(exist.getTitle()) || req.getFlowNo().equals(exist.getTitle()))) {
+            update.setTitle(req.getTitle());
+        }
+        if (StrUtil.isNotBlank(req.getApplicant()) && StrUtil.isBlank(exist.getApplicant())) {
+            update.setApplicant(req.getApplicant());
+        }
         update.setExecutorJobNo(req.getExecutorJobNo());
         update.setExecutorName(req.getExecutorName());
         update.setExecutorUserId(executorUserId);
@@ -148,6 +158,55 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             }
         }
         return true;
+    }
+
+    /**
+     * 幂等忽略分支的兜底回填：记录仍是壳数据（标题空或=流程编号兜底、执行人未匹配、时间缺失）时，
+     * 用本次重复推送携带的标题/申请人/执行人/日期补齐——否则标题会永远显示流程编号。
+     */
+    private void backfillShellRecord(PmsDemandTrackDO exist, DemandTrackPushReqVO req,
+                                     LocalDate applyDate, LocalDate expectDate) {
+        PmsDemandTrackDO patch = new PmsDemandTrackDO();
+        patch.setId(exist.getId());
+        boolean changed = false;
+        if ((StrUtil.isBlank(exist.getTitle()) || req.getFlowNo().equals(exist.getTitle()))
+                && StrUtil.isNotBlank(req.getTitle())) {
+            patch.setTitle(req.getTitle());
+            changed = true;
+        }
+        if (StrUtil.isBlank(exist.getApplicant()) && StrUtil.isNotBlank(req.getApplicant())) {
+            patch.setApplicant(req.getApplicant());
+            changed = true;
+        }
+        if (StrUtil.isBlank(exist.getExecutorName())
+                && (StrUtil.isNotBlank(req.getExecutorJobNo()) || StrUtil.isNotBlank(req.getExecutorName()))) {
+            patch.setExecutorJobNo(req.getExecutorJobNo());
+            patch.setExecutorName(req.getExecutorName());
+            patch.setExecutorUserId(resolveExecutorUserId(req.getExecutorJobNo(), req.getExecutorName()));
+            changed = true;
+        }
+        if (exist.getApplyDate() == null && applyDate != null) {
+            patch.setApplyDate(applyDate);
+            changed = true;
+        }
+        if (exist.getExpectDate() == null && expectDate != null) {
+            patch.setExpectDate(expectDate);
+            changed = true;
+        }
+        if (exist.getReceiveTime() == null) {
+            LocalDateTime eventTime = parseDateTime(req.getEventTime());
+            patch.setReceiveTime(eventTime != null ? eventTime
+                    : (applyDate != null ? applyDate.atStartOfDay() : LocalDateTime.now()));
+            changed = true;
+        }
+        if (StrUtil.isBlank(exist.getRemark()) && StrUtil.isNotBlank(req.getRemark())) {
+            patch.setRemark(req.getRemark());
+            changed = true;
+        }
+        if (changed) {
+            demandTrackMapper.updateById(patch);
+            log.info("[DemandTrack] 事件幂等忽略，但回填了壳记录缺失字段: flowNo={}", req.getFlowNo());
+        }
     }
 
     /** 主需求关闭时级联：未完成子任务全部置 completed（完成时间取主需求完成时间） */
