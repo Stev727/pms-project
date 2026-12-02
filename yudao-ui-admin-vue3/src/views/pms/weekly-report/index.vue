@@ -132,7 +132,61 @@
           </div>
         </template>
         <el-empty v-if="filteredDemandTracks.length === 0" description="暂无需求任务跟踪数据" :image-size="60" />
-        <el-table v-else :data="filteredDemandTracks" border stripe size="small">
+        <el-table
+          v-else
+          :data="filteredDemandTracks"
+          border
+          stripe
+          size="small"
+          row-class-name="demandRowClass"
+        >
+          <el-table-column type="expand" width="36">
+            <template #default="{ row }">
+              <div class="subtask-wrap">
+                <div v-if="!row.subtasks || row.subtasks.length === 0" class="subtask-empty">
+                  该行无子任务明细
+                </div>
+                <el-table v-else :data="row.subtasks" border size="small" class="subtask-table">
+                  <el-table-column label="子任务名称" prop="taskName" min-width="160" show-overflow-tooltip />
+                  <el-table-column label="执行人" width="90" align="center">
+                    <template #default="{ row: t }">{{ t.executorName || '-' }}</template>
+                  </el-table-column>
+                  <el-table-column label="状态" width="80" align="center">
+                    <template #default="{ row: t }">
+                      <el-tag :type="demandStatusTag(t.status)" size="small" effect="plain">
+                        {{ demandStatusText(t.status) }}
+                      </el-tag>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="确认时间" width="105" align="center">
+                    <template #default="{ row: t }">{{ fmtTs(t.confirmTime) }}</template>
+                  </el-table-column>
+                  <el-table-column label="预计开始" width="100" align="center">
+                    <template #default="{ row: t }">{{ fmtDay(t.planStartDate) }}</template>
+                  </el-table-column>
+                  <el-table-column label="预计结束" width="100" align="center">
+                    <template #default="{ row: t }">{{ fmtDay(t.planEndDate) }}</template>
+                  </el-table-column>
+                  <el-table-column label="开始执行" width="105" align="center">
+                    <template #default="{ row: t }">{{ fmtTs(t.startTime) }}</template>
+                  </el-table-column>
+                  <el-table-column label="呆滞/执行" width="110" align="center">
+                    <template #default="{ row: t }">
+                      <span v-if="t.status === 'completed'" class="demand-days muted">执行 {{ t.execDays ?? '—' }} 天</span>
+                      <span v-else>
+                        <b :class="t.stale ? 'demand-days danger' : 'demand-days'">{{ t.stayDays ?? 0 }} 天</b>
+                        <span v-if="t.status === 'started'" class="demand-days muted">未动 / 已执行{{ t.execDays ?? '—' }}天</span>
+                      </span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="期望完成" width="100" align="center">
+                    <template #default="{ row: t }">{{ t.expectDate || '-' }}</template>
+                  </el-table-column>
+                  <el-table-column label="说明" prop="remark" min-width="120" show-overflow-tooltip />
+                </el-table>
+              </div>
+            </template>
+          </el-table-column>
           <el-table-column label="来源" width="80" align="center">
             <template #default="{ row }">
               <el-tag :type="row.source === 'oa' ? 'primary' : 'success'" size="small" effect="plain">
@@ -145,6 +199,13 @@
               <el-link v-if="row.source === 'daily'" type="primary" @click="openDemandTask(row)">{{ row.title }}</el-link>
               <template v-else>
                 <span>{{ row.title }}</span>
+                <el-tag
+                  v-if="row.subtasks && row.subtasks.length"
+                  size="small"
+                  effect="plain"
+                  type="primary"
+                  class="subtask-badge"
+                >子任务 {{ row.subtasks.length }} 个</el-tag>
                 <div v-if="row.taskNo" class="demand-parent">└ 主需求：{{ row.parentTitle || row.bizId }}</div>
               </template>
             </template>
@@ -368,6 +429,23 @@ const fmtTsDate = (v?: any) => {
   return isNaN(d.getTime()) ? '-' : formatDate(d, 'YYYY-MM-DD')
 }
 
+// 子任务明细时间字段兼容 number 时间戳 / ISO 字符串 → YYYY-MM-DD HH:mm
+const fmtTs = (v?: any) => {
+  if (v == null) return '—'
+  const d = new Date(typeof v === 'number' ? v : String(v).replace('T', ' ').replace(/-/g, '/'))
+  return isNaN(d.getTime()) ? '—' : formatDate(d, 'YYYY-MM-DD HH:mm')
+}
+
+// 子任务明细日期字段兼容 number 时间戳 / ISO 字符串 → YYYY-MM-DD
+const fmtDay = (v?: any) => {
+  if (v == null) return '—'
+  const d = new Date(typeof v === 'number' ? v : String(v).replace('T', ' ').replace(/-/g, '/'))
+  return isNaN(d.getTime()) ? '—' : formatDate(d, 'YYYY-MM-DD')
+}
+
+// 需求跟踪行：无子任务明细的行隐藏展开箭头（避免出现无效展开按钮）
+const demandRowClass = ({ row }: any) => (row.subtasks && row.subtasks.length ? 'has-subtasks' : 'no-subtasks')
+
 const load = async () => {
   if (!baseDate.value) {
     ElMessage.warning('请选择基准日期')
@@ -434,6 +512,20 @@ onMounted(async () => {
   color: #86909c;
   font-size: 12px;
   line-height: 1.4;
+}
+.subtask-badge {
+  margin-left: 8px;
+}
+.subtask-wrap {
+  padding: 6px 10px 10px 40px;
+}
+.subtask-empty {
+  color: #86909c;
+  font-size: 12px;
+  padding: 6px 0;
+}
+:deep(.no-subtasks .el-table__expand-icon) {
+  display: none;
 }
 .section {
   margin-bottom: 16px;

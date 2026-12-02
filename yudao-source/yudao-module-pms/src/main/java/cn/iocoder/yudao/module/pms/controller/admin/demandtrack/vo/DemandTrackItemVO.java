@@ -5,6 +5,7 @@ import lombok.Data;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Schema(description = "管理后台 - 需求任务跟踪条目 VO（E10 + PMS 日常任务统一口径）")
 @Data
@@ -60,4 +61,7 @@ public class DemandTrackItemVO {
 
     @Schema(description = "主需求标题（OA 子任务行非空，用于展示归属）")
     private String parentTitle;
+
+    @Schema(description = "子任务明细（主需求行非空——主负责人视角行展开可见全部子任务）")
+    private List<DemandTrackTaskVO> subtasks;
 }

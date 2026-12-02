@@ -368,7 +368,16 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         List<DemandTrackItemVO> result = new ArrayList<>();
 
         // 1. E10 主需求（执行人=目标用户，全部状态——跟踪中+已完成都展示）
-        for (PmsDemandTrackDO d : demandTrackMapper.selectListByExecutorUserId(owner)) {
+        //    主负责人视角：行内附带该需求下全部子任务明细（前端行展开展示，像 OA 需求跟踪页面）
+        List<PmsDemandTrackDO> mains = demandTrackMapper.selectListByExecutorUserId(owner);
+        Map<Long, List<PmsDemandTrackTaskDO>> mainSubMap = new HashMap<>();
+        if (!mains.isEmpty()) {
+            List<Long> mainIds = mains.stream().map(PmsDemandTrackDO::getId).collect(Collectors.toList());
+            for (PmsDemandTrackTaskDO t : demandTrackTaskMapper.selectListByTrackIds(mainIds)) {
+                mainSubMap.computeIfAbsent(t.getTrackId(), k -> new ArrayList<>()).add(t);
+            }
+        }
+        for (PmsDemandTrackDO d : mains) {
             DemandTrackItemVO vo = new DemandTrackItemVO();
             vo.setSource("oa");
             vo.setBizId(d.getFlowNo());
@@ -383,25 +392,37 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             vo.setRemark(d.getRemark());
             vo.setStatus(d.getStatus());
             fillStayDays(vo, today, d.getUpdateTime() != null ? d.getUpdateTime() : LocalDateTime.now());
+            // 该主需求下全部子任务（行展开明细）
+            List<DemandTrackTaskVO> subVOs = new ArrayList<>();
+            for (PmsDemandTrackTaskDO t : mainSubMap.getOrDefault(d.getId(), new ArrayList<>())) {
+                subVOs.add(buildTaskVO(t, today));
+            }
+            vo.setSubtasks(subVOs);
             result.add(vo);
         }
 
-        // 1.5 E10 子任务（子任务执行人=目标用户：独立成行，标题下带主需求归属）
+        // 1.5 E10 子任务（子任务执行人=目标用户 且 主需求负责人不是本人）：
+        //     主负责人已在主需求行展开中看到全部子任务，不重复出独立行；
+        //     其他子任务负责人只显示自己负责的子任务行（标题下带主需求归属，不显示主需求行）
         List<PmsDemandTrackTaskDO> subTasks = demandTrackTaskMapper.selectListByExecutorUserId(owner);
         if (!subTasks.isEmpty()) {
-            Map<Long, String> parentTitles = new HashMap<>();
-            List<PmsDemandTrackDO> parents = demandTrackMapper.selectBatchIds(
-                    subTasks.stream().map(PmsDemandTrackTaskDO::getTrackId).collect(Collectors.toSet()));
-            for (PmsDemandTrackDO p : parents) {
-                parentTitles.put(p.getId(), p.getTitle());
+            Map<Long, PmsDemandTrackDO> parentMap = new HashMap<>();
+            for (PmsDemandTrackDO p : demandTrackMapper.selectBatchIds(
+                    subTasks.stream().map(PmsDemandTrackTaskDO::getTrackId).collect(Collectors.toSet()))) {
+                parentMap.put(p.getId(), p);
             }
             for (PmsDemandTrackTaskDO st : subTasks) {
+                PmsDemandTrackDO parent = parentMap.get(st.getTrackId());
+                if (parent != null && owner.equals(parent.getExecutorUserId())) {
+                    // 本人即该主需求负责人：子任务在主需求行展开中体现，跳过独立行
+                    continue;
+                }
                 DemandTrackItemVO vo = new DemandTrackItemVO();
                 vo.setSource("oa");
                 vo.setBizId(st.getFlowNo() + "#" + st.getTaskNo());
                 vo.setTaskNo(st.getTaskNo());
                 vo.setTitle(st.getTaskName() != null ? st.getTaskName() : st.getTaskNo());
-                vo.setParentTitle(parentTitles.get(st.getTrackId()));
+                vo.setParentTitle(parent != null ? parent.getTitle() : null);
                 vo.setExecutorName(st.getExecutorName());
                 vo.setReceiveTime(st.getReceiveTime());
                 vo.setConfirmTime(st.getConfirmTime());
@@ -503,24 +524,7 @@ public class DemandTrackServiceImpl implements DemandTrackService {
                 if ("completed".equals(t.getStatus())) {
                     completed++;
                 }
-                DemandTrackTaskVO tv = new DemandTrackTaskVO();
-                tv.setId(t.getId());
-                tv.setTaskNo(t.getTaskNo());
-                tv.setRowNo(t.getRowNo());
-                tv.setTaskName(t.getTaskName());
-                tv.setExecutorName(t.getExecutorName());
-                tv.setExecutorUserId(t.getExecutorUserId());
-                tv.setReceiveTime(t.getReceiveTime());
-                tv.setConfirmTime(t.getConfirmTime());
-                tv.setPlanStartDate(t.getPlanStartDate());
-                tv.setPlanEndDate(t.getPlanEndDate());
-                tv.setStartTime(t.getStartTime());
-                tv.setCompleteTime(t.getCompleteTime());
-                tv.setStatus(t.getStatus());
-                tv.setExpectDate(t.getExpectDate());
-                tv.setRemark(t.getRemark());
-                fillStayDaysFor(tv, today, t.getUpdateTime() != null ? t.getUpdateTime() : LocalDateTime.now());
-                subVOs.add(tv);
+                subVOs.add(buildTaskVO(t, today));
             }
             vo.setSubtaskTotal(subs.size());
             vo.setSubtaskCompleted(completed);
@@ -546,6 +550,28 @@ public class DemandTrackServiceImpl implements DemandTrackService {
     }
 
     // ========== 私有工具 ==========
+
+    /** 子任务 DO → VO（周报看板主需求行展开 / OA 需求跟踪页面共用装配） */
+    private DemandTrackTaskVO buildTaskVO(PmsDemandTrackTaskDO t, LocalDate today) {
+        DemandTrackTaskVO tv = new DemandTrackTaskVO();
+        tv.setId(t.getId());
+        tv.setTaskNo(t.getTaskNo());
+        tv.setRowNo(t.getRowNo());
+        tv.setTaskName(t.getTaskName());
+        tv.setExecutorName(t.getExecutorName());
+        tv.setExecutorUserId(t.getExecutorUserId());
+        tv.setReceiveTime(t.getReceiveTime());
+        tv.setConfirmTime(t.getConfirmTime());
+        tv.setPlanStartDate(t.getPlanStartDate());
+        tv.setPlanEndDate(t.getPlanEndDate());
+        tv.setStartTime(t.getStartTime());
+        tv.setCompleteTime(t.getCompleteTime());
+        tv.setStatus(t.getStatus());
+        tv.setExpectDate(t.getExpectDate());
+        tv.setRemark(t.getRemark());
+        fillStayDaysFor(tv, today, t.getUpdateTime() != null ? t.getUpdateTime() : LocalDateTime.now());
+        return tv;
+    }
 
     /** yyyy-MM-dd HH:mm:ss → LocalDateTime（失败返回 null，容错不抛） */
     private LocalDateTime parseDateTime(String s) {
