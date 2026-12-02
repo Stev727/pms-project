@@ -108,12 +108,21 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             return true;
         }
 
-        // 乱序容错：只接受更高等级的事件（completed > started > received）
+        // 乱序容错：只接受更高等级的事件（completed > started > confirmed > received）
         if (eventRank(event) <= eventRank(exist.getStatus())) {
             log.info("[DemandTrack] 忽略低等级/重复事件: flowNo={}, push={}, current={}",
                     req.getFlowNo(), event, exist.getStatus());
             // 状态/时间受等级保护不回退；但内容字段以本次推送为准刷新（E10 表单修改后重推 → PMS 同步最新内容）
             refreshMainContent(exist, req, applyDate, expectDate);
+            // 确认时间补记：confirmed 携带的 eventTime=确认动作时间，即使状态已推进到 started/completed，
+            // 确认时间仍应记录（首次写入锁定，不覆盖已有值；状态不回退）
+            if ("confirmed".equals(event) && exist.getConfirmTime() == null && eventTime != null) {
+                PmsDemandTrackDO patch = new PmsDemandTrackDO();
+                patch.setId(exist.getId());
+                patch.setConfirmTime(eventTime);
+                demandTrackMapper.updateById(patch);
+                log.info("[DemandTrack] 主需求确认时间补记: flowNo={}, confirmTime={}", req.getFlowNo(), eventTime);
+            }
             return true;
         }
         PmsDemandTrackDO update = new PmsDemandTrackDO();
@@ -306,6 +315,14 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             if (StrUtil.isNotBlank(req.getRemark())) {
                 patch.setRemark(req.getRemark());
                 changed = true;
+            }
+            // 确认时间补记：子任务已 started/completed 后才推 confirmed（确认动作晚于开始执行），
+            // 确认时间仍应记录——首次写入锁定，不覆盖已有值；状态不回退
+            if ("confirmed".equals(event) && exist.getConfirmTime() == null && eventTime != null) {
+                patch.setConfirmTime(eventTime);
+                changed = true;
+                log.info("[DemandTrack] 子任务确认时间补记: flowNo={}, taskNo={}, confirmTime={}",
+                        req.getFlowNo(), req.getTaskNo(), eventTime);
             }
             if (changed) {
                 demandTrackTaskMapper.updateById(patch);
