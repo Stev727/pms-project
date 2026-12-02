@@ -38,6 +38,29 @@
     </ContentWrap>
 
     <div v-loading="loading">
+      <!-- C 历史延期 -->
+      <el-card class="section" shadow="never">
+        <template #header>
+          <div class="section-header">
+            <span class="section-title">⏰ 历史延期</span>
+            <el-tag type="danger" effect="plain">{{ report.lastWeekDelayed.length }}</el-tag>
+            <span class="section-hint">应完成而未完成的全部任务（含未启动），计划结束日期早于上周末（{{ report.lastWeekEnd }}）</span>
+          </div>
+        </template>
+        <el-empty v-if="report.lastWeekDelayed.length === 0" description="无历史延期任务" :image-size="60" />
+        <div v-else class="delay-list">
+          <div v-for="d in historyDelayedShown" :key="d.task.taskId" class="delay-row">
+            <task-board-card :task="d.task" :project-name="d.task.projectName" :current-user-id="currentUserId" @detail="openDetail" />
+            <el-tag type="danger" effect="dark" class="delay-badge">
+              逾期 {{ d.overdueDays }} 天
+            </el-tag>
+          </div>
+          <div v-if="report.lastWeekDelayed.length > 50" class="delay-more">
+            共 {{ report.lastWeekDelayed.length }} 条，当前展示逾期最久的前 50 条
+          </div>
+        </div>
+      </el-card>
+
       <!-- A 上周应完成 -->
       <el-card class="section" shadow="never">
         <template #header>
@@ -82,85 +105,6 @@
             :current-user-id="currentUserId"
             @detail="openDetail"
           />
-        </div>
-      </el-card>
-
-      <!-- E 未来计划 -->
-      <el-card class="section" shadow="never">
-        <template #header>
-          <div class="section-header">
-            <span class="section-title">🗓️ 未来计划</span>
-            <el-tag type="warning" effect="plain">{{ report.futurePlans.length }}</el-tag>
-            <span class="section-hint">未完成且计划开始日期晚于本周末（{{ report.weekEnd }}）的任务</span>
-          </div>
-        </template>
-        <el-empty v-if="report.futurePlans.length === 0" description="暂无未来计划任务" :image-size="60" />
-        <div v-else class="task-list">
-          <task-board-card :show-header="true" />
-          <task-board-card
-            v-for="t in report.futurePlans"
-            :key="t.taskId"
-            :task="t"
-            :project-name="t.projectName"
-            :current-user-id="currentUserId"
-            @detail="openDetail"
-          />
-        </div>
-      </el-card>
-
-      <!-- C 历史延期 -->
-      <el-card class="section" shadow="never">
-        <template #header>
-          <div class="section-header">
-            <span class="section-title">⏰ 历史延期</span>
-            <el-tag type="danger" effect="plain">{{ report.lastWeekDelayed.length }}</el-tag>
-            <span class="section-hint">应完成而未完成的全部任务（含未启动），计划结束日期早于上周末（{{ report.lastWeekEnd }}）</span>
-          </div>
-        </template>
-        <el-empty v-if="report.lastWeekDelayed.length === 0" description="无历史延期任务" :image-size="60" />
-        <div v-else class="delay-list">
-          <div v-for="d in historyDelayedShown" :key="d.task.taskId" class="delay-row">
-            <task-board-card :task="d.task" :project-name="d.task.projectName" :current-user-id="currentUserId" @detail="openDetail" />
-            <el-tag type="danger" effect="dark" class="delay-badge">
-              逾期 {{ d.overdueDays }} 天
-            </el-tag>
-          </div>
-          <div v-if="report.lastWeekDelayed.length > 50" class="delay-more">
-            共 {{ report.lastWeekDelayed.length }} 条，当前展示逾期最久的前 50 条
-          </div>
-        </div>
-      </el-card>
-
-      <!-- D 上周动态 -->
-      <el-card class="section" shadow="never">
-        <template #header>
-          <div class="section-header">
-            <span class="section-title">🔄 上周动态（状态/进度变更）</span>
-            <el-tag type="info" effect="plain">{{ report.lastWeekChanges.length }}</el-tag>
-            <span class="section-hint">上周内发生的状态/进度变更（方案2：精确前后值）</span>
-          </div>
-        </template>
-        <el-empty v-if="report.lastWeekChanges.length === 0" description="上周无状态/进度变更记录" :image-size="60" />
-        <div v-else class="change-list">
-          <div v-for="c in report.lastWeekChanges" :key="c.taskId" class="change-group">
-            <div class="change-group-title">
-              <Icon icon="ep:document" class="mr-5px" />
-              {{ c.taskName }}
-              <el-tag v-if="c.projectName" size="small" effect="plain" type="primary" class="ml-8px">{{ c.projectName }}</el-tag>
-            </div>
-            <div v-for="(it, i) in (c.changes || [])" :key="i" class="change-item">
-              <el-tag size="small" :type="it.operationType === 'progress_update' ? 'warning' : 'info'" effect="plain">
-                {{ it.operationType === 'progress_update' ? '进度' : it.operationType === 'status_change' ? '状态' : (it.operationType || '') }}
-              </el-tag>
-              <span class="change-value">
-                {{ formatChangeValue(it.operationType, it.beforeValue) }}
-                <Icon icon="ep:right" class="mx-4px" />
-                {{ formatChangeValue(it.operationType, it.afterValue) }}
-              </span>
-              <span class="change-time" v-if="it.operationTime">{{ formatDateTime(it.operationTime) }}</span>
-              <span class="change-operator" v-if="it.operatorName">· {{ it.operatorName }}</span>
-            </div>
-          </div>
         </div>
       </el-card>
 
@@ -236,6 +180,62 @@
             <template #default="{ row }">{{ row.expectDate || '-' }}</template>
           </el-table-column>
         </el-table>
+      </el-card>
+
+      <!-- E 未来计划 -->
+      <el-card class="section" shadow="never">
+        <template #header>
+          <div class="section-header">
+            <span class="section-title">🗓️ 未来计划</span>
+            <el-tag type="warning" effect="plain">{{ report.futurePlans.length }}</el-tag>
+            <span class="section-hint">未完成且计划开始日期晚于本周末（{{ report.weekEnd }}）的任务</span>
+          </div>
+        </template>
+        <el-empty v-if="report.futurePlans.length === 0" description="暂无未来计划任务" :image-size="60" />
+        <div v-else class="task-list">
+          <task-board-card :show-header="true" />
+          <task-board-card
+            v-for="t in report.futurePlans"
+            :key="t.taskId"
+            :task="t"
+            :project-name="t.projectName"
+            :current-user-id="currentUserId"
+            @detail="openDetail"
+          />
+        </div>
+      </el-card>
+
+      <!-- D 上周动态 -->
+      <el-card class="section" shadow="never">
+        <template #header>
+          <div class="section-header">
+            <span class="section-title">🔄 上周动态（状态/进度变更）</span>
+            <el-tag type="info" effect="plain">{{ report.lastWeekChanges.length }}</el-tag>
+            <span class="section-hint">上周内发生的状态/进度变更（方案2：精确前后值）</span>
+          </div>
+        </template>
+        <el-empty v-if="report.lastWeekChanges.length === 0" description="上周无状态/进度变更记录" :image-size="60" />
+        <div v-else class="change-list">
+          <div v-for="c in report.lastWeekChanges" :key="c.taskId" class="change-group">
+            <div class="change-group-title">
+              <Icon icon="ep:document" class="mr-5px" />
+              {{ c.taskName }}
+              <el-tag v-if="c.projectName" size="small" effect="plain" type="primary" class="ml-8px">{{ c.projectName }}</el-tag>
+            </div>
+            <div v-for="(it, i) in (c.changes || [])" :key="i" class="change-item">
+              <el-tag size="small" :type="it.operationType === 'progress_update' ? 'warning' : 'info'" effect="plain">
+                {{ it.operationType === 'progress_update' ? '进度' : it.operationType === 'status_change' ? '状态' : (it.operationType || '') }}
+              </el-tag>
+              <span class="change-value">
+                {{ formatChangeValue(it.operationType, it.beforeValue) }}
+                <Icon icon="ep:right" class="mx-4px" />
+                {{ formatChangeValue(it.operationType, it.afterValue) }}
+              </span>
+              <span class="change-time" v-if="it.operationTime">{{ formatDateTime(it.operationTime) }}</span>
+              <span class="change-operator" v-if="it.operatorName">· {{ it.operatorName }}</span>
+            </div>
+          </div>
+        </div>
       </el-card>
     </div>
 
