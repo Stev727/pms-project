@@ -86,9 +86,6 @@
               该需求暂无 E10 拆分子任务
             </div>
             <el-table v-else :data="row.subtasks" border size="small" class="subtask-table">
-              <el-table-column label="行号" width="60" align="center">
-                <template #default="{ row: t }">{{ t.rowNo || '—' }}</template>
-              </el-table-column>
               <el-table-column label="子任务名称" prop="taskName" min-width="180" show-overflow-tooltip />
               <el-table-column label="执行人" width="100" align="center">
                 <template #default="{ row: t }">{{ t.executorName || '-' }}</template>
