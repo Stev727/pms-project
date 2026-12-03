@@ -64,4 +64,10 @@ public class DemandTrackItemVO {
 
     @Schema(description = "子任务明细（主需求行非空——主负责人视角行展开可见全部子任务）")
     private List<DemandTrackTaskVO> subtasks;
+
+    @Schema(description = "是否已转项目（迭代17.3：行置灰+已立项徽标+不计入跟踪统计，点击徽标跳项目详情）")
+    private Boolean converted;
+
+    @Schema(description = "已转项目的项目ID（字符串防 19 位 Long 丢精度）")
+    private String projectId;
 }

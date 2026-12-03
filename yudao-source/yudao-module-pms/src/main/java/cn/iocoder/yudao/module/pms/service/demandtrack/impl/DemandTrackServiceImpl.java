@@ -522,10 +522,7 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             }
         }
         for (PmsDemandTrackDO d : mains) {
-            // 迭代17.3 去重：已立项的需求（主需求行+子任务行）整体退出周报需求跟踪区块，项目区块承接
-            if (d.getProjectId() != null) {
-                continue;
-            }
+            boolean converted = d.getProjectId() != null;
             DemandTrackItemVO vo = new DemandTrackItemVO();
             vo.setSource("oa");
             vo.setBizId(d.getFlowNo());
@@ -539,6 +536,14 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             vo.setExpectDate(d.getExpectDate());
             vo.setRemark(d.getRemark());
             vo.setStatus(d.getStatus());
+            if (converted) {
+                // 迭代17.3 方案A：已立项行保留显示——置灰+徽标+不计统计，子任务不展开（承接在项目任务卡）
+                vo.setConverted(true);
+                vo.setProjectId(String.valueOf(d.getProjectId()));
+                vo.setSubtasks(new ArrayList<>());
+                result.add(vo);
+                continue;
+            }
             fillStayDays(vo, today, d.getUpdateTime() != null ? d.getUpdateTime() : LocalDateTime.now());
             // 该主需求下全部子任务（行展开明细）
             List<DemandTrackTaskVO> subVOs = new ArrayList<>();
@@ -621,8 +626,13 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             }
         }
 
-        // 排序：跟踪中在前（呆滞降序），已完成在后
+        // 排序：跟踪中在前（呆滞降序），已完成在后，已立项行最后（置灰归档视角）
         result.sort((a, b) -> {
+            boolean va = Boolean.TRUE.equals(a.getConverted());
+            boolean vb = Boolean.TRUE.equals(b.getConverted());
+            if (va != vb) {
+                return va ? 1 : -1;
+            }
             boolean ca = "completed".equals(a.getStatus());
             boolean cb = "completed".equals(b.getStatus());
             if (ca != cb) {
