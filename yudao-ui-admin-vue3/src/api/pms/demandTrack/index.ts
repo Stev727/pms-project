@@ -68,6 +68,7 @@ export interface DemandTrackPageItemVO {
   subtasks?: DemandTrackTaskVO[]
   allocDuration?: string // 分配耗时（接收→首个子任务拆分）
   totalDuration?: string // 总耗时（接收→完成；未完成为接收至今）
+  projectId?: string // 已立项的项目ID（字符串防丢精度；非空=已转化为项目，显示徽标可跳转）
 }
 
 // OA 需求跟踪统计
@@ -101,4 +102,19 @@ export const getDemandTrackPage = (params?: DemandTrackPageParams) => {
 // OA 需求跟踪页面：统计卡
 export const getDemandTrackStats = () => {
   return request.get({ url: '/pms/demand-track/stats' })
+}
+
+// 需求转项目（迭代17.3）请求参数
+export interface DemandTrackConvertParams {
+  id: number // 主需求ID
+  projectName?: string // 项目名称（默认取需求标题）
+  projectType?: string // 项目类型（pms_project_type，默认 erp）
+  planStartDate?: string // 计划开始（默认子任务最早预计开始）
+  planEndDate?: string // 计划结束（默认子任务最晚预计结束/期望完成）
+  description?: string // 项目描述（默认取执行说明）
+}
+
+// OA 需求转项目：建项目+迁任务+回写，返回新项目ID
+export const convertDemandTrackToProject = (data: DemandTrackConvertParams) => {
+  return request.post({ url: '/pms/demand-track/convert-project', data })
 }

@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.pms.service.demandtrack;
 
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackConvertReqVO;
 import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackPageItemVO;
 import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackPageReqVO;
 import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackPushReqVO;
@@ -45,4 +46,14 @@ public interface DemandTrackService {
      * OA 需求跟踪页面统计卡：累计接收 / 跟踪中 / 呆滞超3天 / 已完成。
      */
     DemandTrackStatsVO getDemandTrackStats();
+
+    /**
+     * 需求转项目（迭代17.3）：
+     * 校验（已传子任务 subtaskTotal>0 且未立项）→ 创建 pms_project（主负责人=项目经理，
+     * 子任务执行人=成员）→ OA 同步任务批量挂 projectId（origin 绑定保留联动）→ 回写 project_id。
+     * 转化后需求及子任务整体退出周报看板需求跟踪区块，项目机制承接；E10 后续事件照常联动项目任务。
+     *
+     * @return 新项目ID
+     */
+    Long convertToProject(DemandTrackConvertReqVO req);
 }

@@ -1,9 +1,11 @@
 package cn.iocoder.yudao.module.pms.service.demandtrack.impl;
 
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.framework.tenant.core.util.TenantUtils;
+import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackConvertReqVO;
 import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackItemVO;
 import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackPageItemVO;
 import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackPageReqVO;
@@ -13,16 +15,21 @@ import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackTa
 import cn.iocoder.yudao.module.pms.dal.dataobject.demandtrack.PmsDemandTrackDO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.demandtrack.PmsDemandTrackTaskDO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.dingtalk.PmsDingTalkUserDO;
+import cn.iocoder.yudao.module.pms.dal.dataobject.project.PmsProjectDO;
+import cn.iocoder.yudao.module.pms.dal.dataobject.projectmember.PmsProjectMemberDO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.task.PmsTaskDO;
 import cn.iocoder.yudao.module.pms.dal.mysql.demandtrack.DemandTrackMapper;
 import cn.iocoder.yudao.module.pms.dal.mysql.demandtrack.DemandTrackTaskMapper;
 import cn.iocoder.yudao.module.pms.dal.mysql.dingtalk.PmsDingTalkUserMapper;
+import cn.iocoder.yudao.module.pms.dal.mysql.projectmember.ProjectMemberMapper;
 import cn.iocoder.yudao.module.pms.dal.mysql.task.TaskMapper;
 import cn.iocoder.yudao.module.pms.service.demandtrack.DemandTrackService;
+import cn.iocoder.yudao.module.pms.service.project.ProjectService;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.Resource;
 import java.time.Duration;
@@ -32,13 +39,15 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 需求任务跟踪 Service 实现（迭代17 / 17.1）
+ * 需求任务跟踪 Service 实现（迭代17 / 17.1 / 17.3）
  */
 @Slf4j
 @Service
@@ -60,6 +69,10 @@ public class DemandTrackServiceImpl implements DemandTrackService {
     private TaskMapper taskMapper;
     @Resource
     private JdbcTemplate jdbcTemplate;
+    @Resource
+    private ProjectService projectService;
+    @Resource
+    private ProjectMemberMapper projectMemberMapper;
 
     @Override
     public boolean handlePush(DemandTrackPushReqVO req) {
@@ -424,6 +437,10 @@ public class DemandTrackServiceImpl implements DemandTrackService {
                 nt.setProgress(0);
                 // 初始「待接收」：执行人在任务管理统一点开始执行（in_progress）后回写 OA started
                 nt.setCompleteStatus("pending_accept");
+                // 迭代17.3：主需求已立项 → 同步任务直接挂项目（转化前创建的任务已由 convertToProject 迁移）
+                if (main.getProjectId() != null) {
+                    nt.setProjectId(main.getProjectId());
+                }
                 taskMapper.insert(nt);
                 log.info("[TaskSync] OA 子任务已同步创建日常任务: flowNo={}, taskNo={}, taskId={}, executor={}",
                         t.getFlowNo(), t.getTaskNo(), nt.getTaskId(), t.getExecutorUserId());
@@ -505,6 +522,10 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             }
         }
         for (PmsDemandTrackDO d : mains) {
+            // 迭代17.3 去重：已立项的需求（主需求行+子任务行）整体退出周报需求跟踪区块，项目区块承接
+            if (d.getProjectId() != null) {
+                continue;
+            }
             DemandTrackItemVO vo = new DemandTrackItemVO();
             vo.setSource("oa");
             vo.setBizId(d.getFlowNo());
@@ -540,6 +561,10 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             }
             for (PmsDemandTrackTaskDO st : subTasks) {
                 PmsDemandTrackDO parent = parentMap.get(st.getTrackId());
+                // 迭代17.3 去重：父需求已立项 → 子任务随主需求整体退出周报需求跟踪区块
+                if (parent != null && parent.getProjectId() != null) {
+                    continue;
+                }
                 if (parent != null && owner.equals(parent.getExecutorUserId())) {
                     // 本人即该主需求负责人：子任务在主需求行展开中体现，跳过独立行
                     continue;
@@ -644,6 +669,7 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             vo.setCompleteTime(d.getCompleteTime());
             vo.setExpectDate(d.getExpectDate());
             vo.setRemark(d.getRemark());
+            vo.setProjectId(d.getProjectId() != null ? String.valueOf(d.getProjectId()) : null);
             fillStayDaysFor(vo, today, d.getUpdateTime() != null ? d.getUpdateTime() : LocalDateTime.now());
 
             List<PmsDemandTrackTaskDO> subs = subMap.getOrDefault(d.getId(), new ArrayList<>());
@@ -702,6 +728,95 @@ public class DemandTrackServiceImpl implements DemandTrackService {
                         .apply("(status != 'completed' AND ((status = 'received' AND IFNULL(receive_time, create_time) <= NOW() - INTERVAL 3 DAY)"
                                 + " OR (status IN ('confirmed','started') AND update_time <= NOW() - INTERVAL 3 DAY)))")));
         return vo;
+    }
+
+    // ========== 需求转项目（迭代17.3） ==========
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long convertToProject(DemandTrackConvertReqVO req) {
+        PmsDemandTrackDO track = demandTrackMapper.selectById(req.getId());
+        if (track == null) {
+            throw new ServiceException(400, "需求不存在");
+        }
+        if (track.getProjectId() != null) {
+            throw new ServiceException(400, "该需求已立项（项目ID：" + track.getProjectId() + "），无需重复转化");
+        }
+        List<PmsDemandTrackTaskDO> subs = demandTrackTaskMapper.selectListByTrackIds(
+                new ArrayList<>(List.of(track.getId())));
+        if (subs.isEmpty()) {
+            throw new ServiceException(400, "该需求尚未拆分子任务，不满足转化条件（需已传子任务）");
+        }
+
+        // 1. 建项目：主负责人=项目经理；编号自动生成；权限矩阵由 createProject 内部初始化
+        LocalDate planStart = req.getPlanStartDate() != null ? req.getPlanStartDate()
+                : subs.stream().map(PmsDemandTrackTaskDO::getPlanStartDate)
+                        .filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null);
+        LocalDate planEnd = req.getPlanEndDate() != null ? req.getPlanEndDate()
+                : subs.stream().map(PmsDemandTrackTaskDO::getPlanEndDate)
+                        .filter(Objects::nonNull).max(Comparator.naturalOrder())
+                        .orElse(track.getExpectDate());
+        PmsProjectDO project = new PmsProjectDO();
+        project.setProjectName(StrUtil.isNotBlank(req.getProjectName()) ? req.getProjectName() : track.getTitle());
+        project.setProjectType(StrUtil.isNotBlank(req.getProjectType()) ? req.getProjectType() : "erp");
+        project.setStatus("active");
+        project.setPlanStartDate(planStart);
+        project.setPlanEndDate(planEnd);
+        project.setProjectManagerId(track.getExecutorUserId());
+        project.setCreateMethod("oa");
+        project.setDescription(StrUtil.isNotBlank(req.getDescription()) ? req.getDescription() : track.getRemark());
+        project.setProgress(0);
+        project.setArchived(false);
+        Long projectId = projectService.createProject(project);
+
+        // 2. 成员：项目经理（主负责人，roleCode=pm）+ 子任务执行人（roleCode=main_owner，去重）
+        Set<Long> memberIds = new LinkedHashSet<>();
+        LocalDateTime now = LocalDateTime.now();
+        if (track.getExecutorUserId() != null) {
+            projectMemberMapper.insert(buildMember(projectId, track.getExecutorUserId(), "pm", now));
+            memberIds.add(track.getExecutorUserId());
+        }
+        for (PmsDemandTrackTaskDO sub : subs) {
+            Long uid = sub.getExecutorUserId();
+            if (uid == null || !memberIds.add(uid)) {
+                continue;
+            }
+            projectMemberMapper.insert(buildMember(projectId, uid, "main_owner", now));
+        }
+
+        // 3. 迁移任务：OA 同步任务批量挂 projectId（origin 绑定保留，E10 后续事件照常联动）
+        for (PmsDemandTrackTaskDO sub : subs) {
+            PmsTaskDO task = selectOaTaskByOrigin(sub.getId());
+            if (task == null) {
+                continue;
+            }
+            PmsTaskDO patch = new PmsTaskDO();
+            patch.setTaskId(task.getTaskId());
+            patch.setProjectId(projectId);
+            taskMapper.updateById(patch);
+        }
+
+        // 4. 回写需求 project_id（去重开关：非空=已立项，周报看板整体退出需求跟踪区块）
+        PmsDemandTrackDO upd = new PmsDemandTrackDO();
+        upd.setId(track.getId());
+        upd.setProjectId(projectId);
+        demandTrackMapper.updateById(upd);
+
+        log.info("[ConvertProject] OA 需求已转项目: flowNo={}, trackId={}, projectId={}, 迁移任务数={}",
+                track.getFlowNo(), track.getId(), projectId, subs.size());
+        return projectId;
+    }
+
+    /** 项目成员装配（需求转项目） */
+    private PmsProjectMemberDO buildMember(Long projectId, Long userId, String roleCode, LocalDateTime now) {
+        PmsProjectMemberDO m = new PmsProjectMemberDO();
+        m.setProjectId(projectId);
+        m.setUserId(userId);
+        m.setRoleCode(roleCode);
+        m.setIsExternal(false);
+        m.setJoinTime(now);
+        m.setStatus("active");
+        return m;
     }
 
     // ========== 私有工具 ==========

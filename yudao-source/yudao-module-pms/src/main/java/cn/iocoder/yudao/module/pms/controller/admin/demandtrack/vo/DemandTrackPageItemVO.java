@@ -76,4 +76,7 @@ public class DemandTrackPageItemVO {
 
     @Schema(description = "总耗时（接收→完成；未完成=接收至今，带'·进行中'后缀）")
     private String totalDuration;
+
+    @Schema(description = "已立项的项目ID（字符串防 19 位 Long 丢精度；非空=已转化为项目，前端显示徽标并可跳转项目详情）")
+    private String projectId;
 }

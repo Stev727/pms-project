@@ -186,6 +186,30 @@
         <template #default="{ row }">{{ row.expectDate || '-' }}</template>
       </el-table-column>
       <el-table-column label="说明" prop="remark" min-width="140" show-overflow-tooltip />
+      <!-- 迭代17.3 需求转项目：已传子任务且未立项 → 转为项目；已立项 → 徽标跳转项目详情 -->
+      <el-table-column label="操作" width="110" align="center" fixed="right">
+        <template #default="{ row }">
+          <el-button
+            v-if="row.subtaskTotal > 0 && !row.projectId"
+            link
+            type="primary"
+            size="small"
+            @click="openConvert(row)"
+          >
+            转为项目
+          </el-button>
+          <el-tag
+            v-else-if="row.projectId"
+            type="success"
+            size="small"
+            class="cursor-pointer"
+            @click="gotoProject(row.projectId)"
+          >
+            已立项
+          </el-tag>
+          <span v-else class="muted">—</span>
+        </template>
+      </el-table-column>
     </el-table>
 
     <!-- 分页 -->
@@ -199,6 +223,62 @@
       @size-change="loadList"
       @current-change="loadList"
     />
+
+    <!-- 迭代17.3 转为项目弹窗：预填需求信息，确认后建项目+迁任务 -->
+    <el-dialog v-model="convertVisible" title="需求转项目" width="560px" :close-on-click-modal="false">
+      <el-form label-width="90px">
+        <el-form-item label="项目名称">
+          <el-input v-model="convertForm.projectName" maxlength="100" />
+        </el-form-item>
+        <el-form-item label="项目类型">
+          <el-select v-model="convertForm.projectType" class="w-full">
+            <el-option label="运维改造" value="erp" />
+            <el-option label="改型项目" value="modification" />
+            <el-option label="降本项目" value="cost_down" />
+            <el-option label="创新研发" value="newy" />
+            <el-option label="咨询服务" value="zxfw" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="项目周期">
+          <div class="w-full">
+            <el-date-picker
+              v-model="convertForm.planStartDate"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="计划开始"
+              class="!w-[calc(50%-6px)]"
+            />
+            <el-date-picker
+              v-model="convertForm.planEndDate"
+              type="date"
+              value-format="YYYY-MM-DD"
+              placeholder="计划结束"
+              class="!w-[calc(50%-6px)] ml-12px"
+            />
+          </div>
+        </el-form-item>
+        <el-form-item label="项目描述">
+          <el-input v-model="convertForm.description" type="textarea" :rows="2" maxlength="500" />
+        </el-form-item>
+        <el-form-item label="项目成员">
+          <div class="member-preview">
+            <el-tag type="primary" class="mr-4px mb-4px">项目经理：{{ convertRow?.executorName || '—' }}</el-tag>
+            <el-tag
+              v-for="m in convertMembers"
+              :key="m"
+              type="info"
+              class="mr-4px mb-4px"
+            >
+              {{ m }}
+            </el-tag>
+          </div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="convertVisible = false">取消</el-button>
+        <el-button type="primary" :loading="convertLoading" @click="doConvert">确认转化</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -206,12 +286,15 @@
 import {
   getDemandTrackPage,
   getDemandTrackStats,
+  convertDemandTrackToProject,
   DemandTrackPageItemVO,
   DemandTrackStatsVO
 } from '@/api/pms/demandTrack'
 import { useUserNames } from '@/hooks/pms/useUserNames'
 import { formatDate } from '../pms-utils'
-import { onMounted, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { onMounted, reactive, ref, computed } from 'vue'
+import { useRouter } from 'vue-router'
 
 defineOptions({ name: 'PmsDemandTrack' })
 
@@ -305,6 +388,71 @@ const quickFilter = (status: string) => {
   loadList()
 }
 
+// ========== 迭代17.3 需求转项目 ==========
+
+const { push } = useRouter()
+const convertVisible = ref(false)
+const convertLoading = ref(false)
+const convertRow = ref<DemandTrackPageItemVO | null>(null)
+const convertForm = reactive({
+  id: 0,
+  projectName: '',
+  projectType: 'erp',
+  planStartDate: '' as string,
+  planEndDate: '' as string,
+  description: ''
+})
+
+// 成员预览：子任务执行人去重（项目经理=主需求负责人）
+const convertMembers = computed(() => {
+  const names = new Set<string>()
+  convertRow.value?.subtasks?.forEach((t) => {
+    if (t.executorName) names.add(t.executorName)
+  })
+  return Array.from(names)
+})
+
+const openConvert = (row: DemandTrackPageItemVO) => {
+  convertRow.value = row
+  convertForm.id = row.id!
+  convertForm.projectName = row.title || ''
+  convertForm.projectType = 'erp'
+  // 计划周期预填：子任务最早预计开始 / 最晚预计结束（缺省回退期望完成）
+  const starts = (row.subtasks || []).map((t) => t.planStartDate).filter(Boolean) as string[]
+  const ends = (row.subtasks || []).map((t) => t.planEndDate).filter(Boolean) as string[]
+  convertForm.planStartDate = starts.length ? starts.sort()[0] : ''
+  convertForm.planEndDate = ends.length ? ends.sort().reverse()[0] : row.expectDate || ''
+  convertForm.description = row.remark || ''
+  convertVisible.value = true
+}
+
+const doConvert = async () => {
+  convertLoading.value = true
+  try {
+    const projectId = (await convertDemandTrackToProject({
+      id: convertForm.id,
+      projectName: convertForm.projectName || undefined,
+      projectType: convertForm.projectType,
+      planStartDate: convertForm.planStartDate || undefined,
+      planEndDate: convertForm.planEndDate || undefined,
+      description: convertForm.description || undefined
+    })) as string
+    convertVisible.value = false
+    ElMessage.success('已转为项目，子任务已迁入项目任务')
+    await loadList()
+    await loadStats()
+    if (projectId) gotoProject(projectId)
+  } catch (e: any) {
+    ElMessage.error(e?.msg || e?.message || '转化失败')
+  } finally {
+    convertLoading.value = false
+  }
+}
+
+const gotoProject = (projectId: string | number) => {
+  push({ name: 'PmsProjectDetail', params: { id: String(projectId) } })
+}
+
 onMounted(async () => {
   await ensureUsersLoaded()
   await Promise.all([loadList(), loadStats()])
@@ -363,6 +511,12 @@ onMounted(async () => {
 }
 .muted {
   color: #909399;
+}
+.cursor-pointer {
+  cursor: pointer;
+}
+.member-preview {
+  line-height: 1.6;
 }
 .row-stale {
   color: #f53f3f;

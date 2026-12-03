@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.pms.controller.admin.demandtrack;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackConvertReqVO;
 import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackItemVO;
 import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackPageItemVO;
 import cn.iocoder.yudao.module.pms.controller.admin.demandtrack.vo.DemandTrackPageReqVO;
@@ -119,5 +120,15 @@ public class DemandTrackController {
     @PreAuthorize("@ss.hasPermission('pms:demand-track:query')")
     public CommonResult<DemandTrackStatsVO> getDemandTrackStats() {
         return success(demandTrackService.getDemandTrackStats());
+    }
+
+    // ========== 需求转项目（迭代17.3） ==========
+
+    @PostMapping("/convert-project")
+    @Operation(summary = "OA 需求转项目（已传子任务且未立项 → 建项目+迁任务+回写；E10 单向推送不回传）")
+    @PreAuthorize("@ss.hasPermission('pms:project:create')")
+    public CommonResult<String> convertProject(@Valid @RequestBody DemandTrackConvertReqVO req) {
+        // 返回字符串避免 19 位 Long 经 JS number 丢精度
+        return success(String.valueOf(demandTrackService.convertToProject(req)));
     }
 }

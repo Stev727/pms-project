@@ -90,4 +90,13 @@ public class PmsDemandTrackDO extends TenantBaseDO {
      * 完成时间
      */
     private LocalDateTime completeTime;
+
+    // ==================== 迭代17.3 需求转项目（新增） ====================
+
+    /**
+     * 转化后的项目ID（pms_project.project_id）。
+     * 非空 = 已立项：需求及子任务整体退出周报看板需求跟踪区块，由项目机制承接；
+     * OA 需求跟踪页保留全量台账（已立项徽标 + 跳转项目详情）。
+     */
+    private Long projectId;
 }
