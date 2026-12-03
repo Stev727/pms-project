@@ -230,7 +230,9 @@
           </el-table-column>
           <el-table-column label="状态" width="90" align="center">
             <template #default="{ row }">
-              <el-tag :type="demandStatusTag(row.status)" size="small" effect="plain">
+              <!-- 迭代17.3：已立项行状态列显示「已立项」，不与原状态矛盾 -->
+              <el-tag v-if="row.converted" type="success" size="small" effect="plain">已立项</el-tag>
+              <el-tag v-else :type="demandStatusTag(row.status)" size="small" effect="plain">
                 {{ demandStatusText(row.status) }}
               </el-tag>
             </template>
@@ -240,7 +242,9 @@
           </el-table-column>
           <el-table-column label="呆滞/执行" width="110" align="center">
             <template #default="{ row }">
-              <span v-if="row.status === 'completed'" class="demand-days muted">
+              <!-- 迭代17.3：已立项行呆滞列显示 —，跟踪已由项目承接 -->
+              <span v-if="row.converted" class="demand-days muted">—</span>
+              <span v-else-if="row.status === 'completed'" class="demand-days muted">
                 执行 {{ row.execDays ?? '—' }} 天
               </span>
               <span v-else-if="row.status === 'started'">
@@ -388,7 +392,8 @@ const filteredDemandTracks = computed(() =>
   (demandTracks.value || []).filter(
     (d) =>
       (demandSourceFilter.value === 'all' || d.source === demandSourceFilter.value) &&
-      (demandStatusFilter.value === 'all' || d.status === demandStatusFilter.value)
+      // 迭代17.3：已立项行仅在「全部状态」时显示，不参与具体状态筛选
+      (demandStatusFilter.value === 'all' || (!d.converted && d.status === demandStatusFilter.value))
   )
 )
 const demandTrackingCount = computed(
