@@ -20,6 +20,8 @@ export interface DemandTrackItemVO {
   taskNo?: string // 子任务编号（OA 子任务行非空）
   parentTitle?: string // 主需求标题（OA 子任务行非空）
   subtasks?: DemandTrackTaskVO[] // 子任务明细（主需求行非空——主负责人视角行展开）
+  converted?: boolean // 是否已转项目（行置灰+已立项徽标+不计统计）
+  projectId?: string // 已转项目的项目ID（字符串防丢精度）
 }
 
 // OA 需求子任务明细（E10 拆分任务推送）

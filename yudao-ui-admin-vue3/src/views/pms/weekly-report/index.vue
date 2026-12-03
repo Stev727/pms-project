@@ -199,8 +199,17 @@
               <el-link v-if="row.source === 'daily'" type="primary" @click="openDemandTask(row)">{{ row.title }}</el-link>
               <template v-else>
                 <span>{{ row.title }}</span>
+                <!-- 迭代17.3：已转项目——徽标跳项目详情 -->
                 <el-tag
-                  v-if="row.subtasks && row.subtasks.length"
+                  v-if="row.converted"
+                  type="success"
+                  size="small"
+                  effect="dark"
+                  class="subtask-badge cursor-pointer"
+                  @click="gotoProject(row.projectId)"
+                >已立项</el-tag>
+                <el-tag
+                  v-else-if="row.subtasks && row.subtasks.length"
                   size="small"
                   effect="plain"
                   type="primary"
@@ -317,6 +326,7 @@ import TaskBoardCard from '../my-task-board/components/TaskBoardCard.vue'
 import { taskStatusMap, formatDate } from '../pms-utils'
 import { useUserNames } from '@/hooks/pms/useUserNames'
 import { useUserStore } from '@/store/modules/user'
+import { useRouter } from 'vue-router'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
@@ -324,6 +334,7 @@ defineOptions({ name: 'PmsWeeklyReport' })
 
 const { userList, ensureLoaded: ensureUsersLoaded } = useUserNames()
 const userStore = useUserStore()
+const router = useRouter()
 const currentUserId = computed(() => userStore.getUser?.id)
 
 const loading = ref(false)
@@ -381,13 +392,13 @@ const filteredDemandTracks = computed(() =>
   )
 )
 const demandTrackingCount = computed(
-  () => (demandTracks.value || []).filter((d) => d.status !== 'completed').length
+  () => (demandTracks.value || []).filter((d) => !d.converted && d.status !== 'completed').length
 )
 const demandNotStartedCount = computed(
-  () => (demandTracks.value || []).filter((d) => d.status === 'received').length
+  () => (demandTracks.value || []).filter((d) => !d.converted && d.status === 'received').length
 )
 const demandStaleCount = computed(
-  () => (demandTracks.value || []).filter((d) => d.stale && d.status !== 'completed').length
+  () => (demandTracks.value || []).filter((d) => !d.converted && d.stale && d.status !== 'completed').length
 )
 
 const demandStatusText = (s?: string) =>
@@ -443,8 +454,17 @@ const fmtDay = (v?: any) => {
   return isNaN(d.getTime()) ? '—' : formatDate(d, 'YYYY-MM-DD')
 }
 
-// 需求跟踪行：无子任务明细的行隐藏展开箭头（避免出现无效展开按钮）
-const demandRowClass = ({ row }: any) => (row.subtasks && row.subtasks.length ? 'has-subtasks' : 'no-subtasks')
+// 需求跟踪行：无子任务明细的行隐藏展开箭头；已立项行置灰+无展开（迭代17.3 方案A）
+const demandRowClass = ({ row }: any) => {
+  if (row.converted) return 'converted-row no-subtasks'
+  return row.subtasks && row.subtasks.length ? 'has-subtasks' : 'no-subtasks'
+}
+
+// 已立项需求：跳转项目详情（承接展示在项目任务卡与项目详情页）
+const gotoProject = (projectId?: string) => {
+  if (!projectId) return
+  router.push({ name: 'PmsProjectDetail', params: { id: String(projectId) } })
+}
 
 const load = async () => {
   if (!baseDate.value) {
@@ -526,6 +546,17 @@ onMounted(async () => {
 }
 :deep(.no-subtasks .el-table__expand-icon) {
   display: none;
+}
+/* 迭代17.3：已立项需求行置灰（保留可见性，徽标可点击跳项目） */
+:deep(.converted-row) {
+  --el-table-tr-bg-color: #f7f8fa;
+  color: #86909c;
+}
+:deep(.converted-row .el-table__cell) {
+  color: #86909c;
+}
+.cursor-pointer {
+  cursor: pointer;
 }
 .section {
   margin-bottom: 16px;
