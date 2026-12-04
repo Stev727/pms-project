@@ -91,8 +91,8 @@ export interface DemandTrackPageParams {
   applicant?: string
 }
 
-// 周报看板「需求任务跟踪」区块数据
-export const getDemandTrackList = (params?: { userId?: number }) => {
+// 周报看板「需求任务跟踪」区块数据（基准周口径；超期未完成行带 overdue 标志归历史延期）
+export const getDemandTrackList = (params?: { userId?: number; date?: string }) => {
   return request.get({ url: '/pms/demand-track/track-list', params })
 }
 

@@ -98,12 +98,15 @@ public class DemandTrackController {
     // ========== 周报看板「需求任务跟踪」区块查询 ==========
 
     @GetMapping("/track-list")
-    @Operation(summary = "需求任务跟踪列表（E10推送 ∪ PMS日常任务，统一呆滞口径）")
+    @Operation(summary = "需求任务跟踪列表（周报基准周口径：本周接收/本周完成/未完成持续挂；超期未完成带 overdue 标志）")
     @PreAuthorize("@ss.hasPermission('pms:task:query')")
     @Parameter(name = "userId", description = "目标用户ID；为空=本人")
+    @Parameter(name = "date", description = "基准日期(yyyy-MM-dd)；为空=今天（周口径=该日所在自然周）")
     public CommonResult<List<DemandTrackItemVO>> getTrackList(
-            @RequestParam(value = "userId", required = false) Long userId) {
-        return success(demandTrackService.getTrackList(userId));
+            @RequestParam(value = "userId", required = false) Long userId,
+            @RequestParam(value = "date", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate date) {
+        return success(demandTrackService.getTrackList(userId, date));
     }
 
     // ========== OA 需求跟踪独立页面（全量视角，迭代17.1） ==========

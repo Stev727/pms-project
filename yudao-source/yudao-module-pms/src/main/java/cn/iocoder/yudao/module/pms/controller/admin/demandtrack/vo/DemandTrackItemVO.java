@@ -70,4 +70,10 @@ public class DemandTrackItemVO {
 
     @Schema(description = "已转项目的项目ID（字符串防 19 位 Long 丢精度）")
     private String projectId;
+
+    @Schema(description = "是否逾期未完成（基准日 > 子任务最晚预计结束/期望完成且未完成；周报看板归历史延期板块展示）")
+    private Boolean overdue;
+
+    @Schema(description = "逾期天数（基准日 - 最晚预计结束）")
+    private Long overdueDays;
 }
