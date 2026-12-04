@@ -218,7 +218,7 @@ const canSubmitReview = computed(() => {
      状态列加宽到 76px 容纳 4 字标签；固定列整体收窄给名称让位 */
   grid-template-columns:
     110px                                    /* 项目 */
-    minmax(200px, 1.6fr)                     /* 任务名称 */
+    minmax(220px, 2fr)                       /* 任务名称（长名自动换行完整显示） */
     70px                                     /* 责任人 */
     minmax(90px, 1fr)                        /* 协助人 */
     minmax(128px, 1fr)                       /* 计划日期（同年 12-04 ~ 12-18） */
@@ -231,7 +231,7 @@ const canSubmitReview = computed(() => {
 .task-row.hide-project {
   /* 去掉项目列：9 列对齐 */
   grid-template-columns:
-    minmax(200px, 1.6fr)
+    minmax(220px, 2fr)
     70px
     minmax(90px, 1fr)
     minmax(128px, 1fr)
@@ -262,7 +262,7 @@ const canSubmitReview = computed(() => {
   line-height: 28px;
   display: inline-block;
 }
-/* 名称区：弹性宽度，充分利用可用空间 */
+/* 名称区：弹性宽度，充分利用可用空间；超长任务名自动换行完整显示（不截断） */
 .row-name {
   display: flex;
   align-items: center;
@@ -278,9 +278,11 @@ const canSubmitReview = computed(() => {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  line-height: 28px;
+  /* 任务名称永远完整可见：长名自动换行（行高自适应），不做省略截断 */
+  white-space: normal;
+  word-break: break-word;
+  line-height: 20px;
+  padding: 4px 0;
 }
 /* 通用单元格：固定基线高 28px，所有内容视觉中心对齐 */
 .row-cell {
