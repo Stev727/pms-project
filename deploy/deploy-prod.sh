@@ -49,7 +49,7 @@ while ss -tln 2>/dev/null | grep -q ':48080 '; do
 done
 echo "端口已释放(等待 ${PORT_WAIT}s),启动新进程..."
 cd "$RDPMS"
-setsid java -jar yudao-server.jar --spring.profiles.active=local > /tmp/yudao-server.log 2>&1 < /dev/null &
+setsid java -Duser.timezone=Asia/Shanghai -jar yudao-server.jar --spring.profiles.active=local > /tmp/yudao-server.log 2>&1 < /dev/null &
 
 echo "[6/6] 等待就绪"
 for i in $(seq 1 30); do sleep 2; ss -tln | grep -q ':48080' && break; done
