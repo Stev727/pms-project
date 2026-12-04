@@ -509,14 +509,12 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             return new ArrayList<>();
         }
         LocalDate today = LocalDate.now();
-        // 周报基准周口径（迭代17.3+）：基准日所在自然周
+        // 周报基准日（迭代17.3+）：超期判定基准（支持切换基准日回看）；周报口径=未完成的一直挂、已完成不显示
         LocalDate baseDate = (date != null) ? date : today;
-        LocalDate weekStart = baseDate.with(java.time.DayOfWeek.MONDAY);
-        LocalDate weekEnd = weekStart.plusDays(6);
         List<DemandTrackItemVO> result = new ArrayList<>();
 
         // 1. E10 主需求（执行人=目标用户）
-        //    周口径：本周接收 / 本周完成 / 未完成（含超期带 overdue 标志）持续挂；已立项 converted 行无条件保留
+        //    周报口径：未完成的一直挂（超期带 overdue 标志归历史延期）；已完成不显示；已立项 converted 行无条件保留
         //    主负责人视角：行内附带该需求下全部子任务明细（前端行展开展示，像 OA 需求跟踪页面）
         List<PmsDemandTrackDO> mains = demandTrackMapper.selectListByExecutorUserId(owner);
         Map<Long, List<PmsDemandTrackTaskDO>> mainSubMap = new HashMap<>();
@@ -556,7 +554,7 @@ public class DemandTrackServiceImpl implements DemandTrackService {
                     .filter(Objects::nonNull)
                     .max(Comparator.naturalOrder())
                     .orElse(d.getExpectDate());
-            if (!applyWeeklyScope(vo, converted, weekStart, weekEnd, baseDate, mainDeadline)) {
+            if (!applyWeeklyScope(vo, converted, baseDate, mainDeadline)) {
                 continue;
             }
             // 该主需求下全部子任务（行展开明细）
@@ -605,7 +603,7 @@ public class DemandTrackServiceImpl implements DemandTrackService {
                 fillStayDays(vo, today, st.getUpdateTime() != null ? st.getUpdateTime() : LocalDateTime.now());
                 // 周报口径：deadline = 子任务自身预计结束（回退期望完成）
                 LocalDate subDeadline = st.getPlanEndDate() != null ? st.getPlanEndDate() : st.getExpectDate();
-                if (!applyWeeklyScope(vo, false, weekStart, weekEnd, baseDate, subDeadline)) {
+                if (!applyWeeklyScope(vo, false, baseDate, subDeadline)) {
                     continue;
                 }
                 result.add(vo);
@@ -641,10 +639,8 @@ public class DemandTrackServiceImpl implements DemandTrackService {
                 }
                 vo.setExpectDate(t.getPlanEndDate());
                 fillStayDays(vo, today, t.getUpdateTime() != null ? t.getUpdateTime() : LocalDateTime.now());
-                // 周报口径：日常任务超期未完成 → 不返回（历史延期任务卡区块已覆盖，避免双显）
-                boolean dailyOverdue = !"completed".equals(vo.getStatus())
-                        && t.getPlanEndDate() != null && baseDate.isAfter(t.getPlanEndDate());
-                if (dailyOverdue) {
+                // 周报口径与需求统一：未完成挂/超期归历史延期（前端仅渲染 OA 来源小节）；本周完成归「上周应完成」；其余不显示
+                if (!applyWeeklyScope(vo, false, baseDate, t.getPlanEndDate())) {
                     continue;
                 }
                 result.add(vo);
@@ -676,35 +672,36 @@ public class DemandTrackServiceImpl implements DemandTrackService {
     }
 
     /**
-     * 周报口径统一判定（迭代17.3+）：
-     * 保留 = converted（已立项，无条件展示置灰行）或 本周接收 或 本周完成 或 未完成（持续挂）；
-     * 未完成 且 基准日 > deadline（子任务最晚预计结束/期望完成）→ overdue=true + overdueDays（前端归历史延期板块）；
-     * 旧的已完成（完成时间不在本周且非本周接收）→ 不保留。
+     * 周报口径统一判定（迭代17.3+，2026-12-04 定稿）：
+     * ① 未完成 → 一直挂（超期带 overdue 标志归历史延期板块，未超期归需求任务跟踪板块）；
+     * ② 已完成 → 需求任务跟踪不显示；完成时间落在基准周（基线范围）内 → completedInWeek=true 返回（前端归「上周应完成」完成统计）；
+     * ③ 已完成且完成时间不在基准周内 → 不返回；converted（已立项置灰行）无条件保留。
      *
      * @return 是否保留该行
      */
-    private boolean applyWeeklyScope(DemandTrackItemVO vo, boolean converted,
-                                     LocalDate weekStart, LocalDate weekEnd, LocalDate baseDate, LocalDate deadline) {
+    private boolean applyWeeklyScope(DemandTrackItemVO vo, boolean converted, LocalDate baseDate, LocalDate deadline) {
         if (converted) {
             return true;
         }
-        boolean inWeek = isInWeek(vo.getReceiveTime(), weekStart, weekEnd);
-        boolean doneInWeek = isInWeek(vo.getCompleteTime(), weekStart, weekEnd);
         boolean unfinished = !"completed".equals(vo.getStatus());
-        if (unfinished && deadline != null && baseDate.isAfter(deadline)) {
-            vo.setOverdue(true);
-            vo.setOverdueDays(java.time.temporal.ChronoUnit.DAYS.between(deadline, baseDate));
+        if (unfinished) {
+            if (deadline != null && baseDate.isAfter(deadline)) {
+                vo.setOverdue(true);
+                vo.setOverdueDays(java.time.temporal.ChronoUnit.DAYS.between(deadline, baseDate));
+            }
+            return true;
         }
-        return inWeek || doneInWeek || unfinished;
-    }
-
-    /** 时间是否落在基准周内（含边界） */
-    private boolean isInWeek(LocalDateTime time, LocalDate weekStart, LocalDate weekEnd) {
-        if (time == null) {
-            return false;
+        // 已完成：基线（基准周）内完成 → 进「上周应完成」完成统计；否则不返回
+        if (vo.getCompleteTime() != null) {
+            LocalDate cd = vo.getCompleteTime().toLocalDate();
+            LocalDate weekStart = baseDate.with(java.time.DayOfWeek.MONDAY);
+            LocalDate weekEnd = weekStart.plusDays(6);
+            if (!cd.isBefore(weekStart) && !cd.isAfter(weekEnd)) {
+                vo.setCompletedInWeek(true);
+                return true;
+            }
         }
-        LocalDate d = time.toLocalDate();
-        return !d.isBefore(weekStart) && !d.isAfter(weekEnd);
+        return false;
     }
 
     // ========== OA 需求跟踪页面（全量视角） ==========

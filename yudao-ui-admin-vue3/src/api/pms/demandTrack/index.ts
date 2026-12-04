@@ -22,6 +22,9 @@ export interface DemandTrackItemVO {
   subtasks?: DemandTrackTaskVO[] // 子任务明细（主需求行非空——主负责人视角行展开）
   converted?: boolean // 是否已转项目（行置灰+已立项徽标+不计统计）
   projectId?: string // 已转项目的项目ID（字符串防丢精度）
+  overdue?: boolean // 逾期未完成（归历史延期板块）
+  overdueDays?: number // 逾期天数
+  completedInWeek?: boolean // 基线（基准周）内完成（归「上周应完成」完成统计）
 }
 
 // OA 需求子任务明细（E10 拆分任务推送）

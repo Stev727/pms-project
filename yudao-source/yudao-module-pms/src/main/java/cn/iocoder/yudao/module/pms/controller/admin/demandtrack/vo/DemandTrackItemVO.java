@@ -76,4 +76,7 @@ public class DemandTrackItemVO {
 
     @Schema(description = "逾期天数（基准日 - 最晚预计结束）")
     private Long overdueDays;
+
+    @Schema(description = "是否基线（基准周）内完成（周报看板归「上周应完成」板块完成统计；需求任务跟踪板块不显示已完成）")
+    private Boolean completedInWeek;
 }
