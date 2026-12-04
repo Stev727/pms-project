@@ -366,4 +366,59 @@ const canSubmitReview = computed(() => {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.65; }
 }
+
+/* ============ 响应式：小屏分级隐藏次要列，防止 10 列 min 总宽超出容器导致列重叠 ============ */
+/* <1500px：隐藏「审核」「进度」列（10列→8列） */
+@media (max-width: 1500px) {
+  .task-row {
+    grid-template-columns:
+      110px
+      minmax(220px, 2fr)
+      70px
+      minmax(90px, 1fr)
+      minmax(128px, 1fr)
+      76px
+      96px
+      76px;
+  }
+  .task-row.hide-project {
+    grid-template-columns:
+      minmax(220px, 2fr)
+      70px
+      minmax(90px, 1fr)
+      minmax(128px, 1fr)
+      76px
+      96px
+      76px;
+  }
+  .task-row .cell-review,
+  .task-row .cell-progress {
+    display: none;
+  }
+}
+/* <1280px：再隐藏「完成日期」列（→7列） */
+@media (max-width: 1280px) {
+  .task-row {
+    grid-template-columns:
+      110px
+      minmax(200px, 2fr)
+      70px
+      minmax(90px, 1fr)
+      minmax(128px, 1fr)
+      96px
+      76px;
+  }
+  .task-row.hide-project {
+    grid-template-columns:
+      minmax(200px, 2fr)
+      70px
+      minmax(90px, 1fr)
+      minmax(128px, 1fr)
+      96px
+      76px;
+  }
+  .task-row .cell-complete {
+    display: none;
+  }
+}
 </style>

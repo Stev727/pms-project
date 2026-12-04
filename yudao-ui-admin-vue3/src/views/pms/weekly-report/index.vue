@@ -746,12 +746,14 @@ onMounted(async () => {
   font-size: 12px;
 }
 .delay-row {
-  position: relative;
+  /* 逾期徽标不悬浮覆盖卡片（小屏下会压住状态/审核列），改为卡片下方右对齐独立行 */
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .delay-badge {
-  position: absolute;
-  top: 8px;
-  right: 12px;
+  align-self: flex-end;
+  margin-right: 12px;
   font-weight: 600;
 }
 .change-list {
