@@ -42,12 +42,12 @@
       <span v-else class="cell-empty">—</span>
     </div>
 
-    <!-- 计划日期 -->
-    <div class="row-cell cell-date">📅 {{ formatDate(task.planStartDate) }} ~ {{ formatDate(task.planEndDate) }}</div>
+    <!-- 计划日期：同年短格式（省年份），title 悬浮显示完整区间 -->
+    <div class="row-cell cell-date" :title="planDateTitle || '—'">📅 {{ planDateText }}</div>
 
     <!-- 完成日期：已完成显示实际完成日期（延期完成红色），未完成显示 — -->
     <div class="row-cell cell-complete">
-      <span v-if="task.actualCompleteDate" :class="{ 'complete-late': completionDelayDays > 0 }">🏁 {{ formatDate(task.actualCompleteDate) }}</span>
+      <span v-if="task.actualCompleteDate" :class="{ 'complete-late': completionDelayDays > 0 }">🏁 {{ completeDateText }}</span>
       <span v-else class="cell-empty">—</span>
     </div>
 
@@ -128,6 +128,27 @@ const helperNamesFull = computed(() => {
   const idList = ids.split(',').map((s: string) => s.trim()).filter(Boolean)
   return idList.map((id: string) => getUserName(Number(id) || id)).filter(Boolean).join('、')
 })
+// 日期短格式：与当前年同年的日期省去年份（'2026-12-04' → '12-04'），窄列省 ~50px；跨年保留完整
+const fmtShortDate = (d?: string | Date | null) => {
+  const s = d == null ? '' : formatDate(d)
+  if (!s || s === '-') return ''
+  const y = String(new Date().getFullYear())
+  return s.startsWith(y + '-') ? s.slice(5) : s
+}
+// 计划日期：同年 '12-04 ~ 12-18'；跨年各自保留年份；title 悬浮显示完整
+const planDateText = computed(() => {
+  const a = fmtShortDate(props.task.planStartDate)
+  const b = fmtShortDate(props.task.planEndDate)
+  if (!a && !b) return '—'
+  return (a || '—') + ' ~ ' + (b || '—')
+})
+const planDateTitle = computed(() =>
+  [props.task.planStartDate, props.task.planEndDate]
+    .map((d) => (d == null ? '' : formatDate(d)))
+    .filter(Boolean)
+    .join(' ~ ')
+)
+const completeDateText = computed(() => fmtShortDate(props.task.actualCompleteDate) || '—')
 const typeName = computed(() => {
   if (isDaily.value) {
     return getDailyTaskTypeOptions().find(o => o.value === props.task.taskType)?.label
@@ -192,31 +213,33 @@ const canSubmitReview = computed(() => {
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
   min-height: 56px;
-  /* 10 列：项目/任务名称/责任人/协助人/计划日期/完成日期/延期/状态/审核/进度 */
+  /* 10 列：项目/任务名称/责任人/协助人/计划日期/完成日期/延期/状态/审核/进度
+     优化（截断修复）：任务名称 1.6fr 优先抢占剩余空间；计划日期同年短格式后收窄；
+     状态列加宽到 76px 容纳 4 字标签；固定列整体收窄给名称让位 */
   grid-template-columns:
-    120px                                    /* 项目 */
-    minmax(180px, 1fr)                       /* 任务名称 */
-    78px                                     /* 责任人 */
-    minmax(80px, 150px)                      /* 协助人 */
-    minmax(120px, 1fr)                       /* 计划日期 */
-    88px                                     /* 完成日期 */
-    100px                                    /* 延期 */
-    60px                                     /* 状态 */
+    110px                                    /* 项目 */
+    minmax(200px, 1.6fr)                     /* 任务名称 */
+    70px                                     /* 责任人 */
+    minmax(90px, 1fr)                        /* 协助人 */
+    minmax(128px, 1fr)                       /* 计划日期（同年 12-04 ~ 12-18） */
+    76px                                     /* 完成日期（短格式 12-04） */
+    96px                                     /* 延期 */
+    76px                                     /* 状态（4 字标签不截断） */
     56px                                     /* 审核 */
-    minmax(80px, 1fr);                       /* 进度 */
+    minmax(70px, 0.9fr);                     /* 进度 */
 }
 .task-row.hide-project {
   /* 去掉项目列：9 列对齐 */
   grid-template-columns:
-    minmax(180px, 1fr)
-    78px
-    minmax(80px, 150px)
-    minmax(120px, 1fr)
-    88px
-    100px
-    60px
+    minmax(200px, 1.6fr)
+    70px
+    minmax(90px, 1fr)
+    minmax(128px, 1fr)
+    76px
+    96px
+    76px
     56px
-    minmax(80px, 1fr);
+    minmax(70px, 0.9fr);
 }
 .task-row:hover {
   background: #f7f8fa;
