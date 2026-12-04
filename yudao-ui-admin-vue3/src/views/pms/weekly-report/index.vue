@@ -43,11 +43,15 @@
         <template #header>
           <div class="section-header">
             <span class="section-title">⏰ 历史延期</span>
-            <el-tag type="danger" effect="plain">{{ report.lastWeekDelayed.length }}</el-tag>
+            <el-tag type="danger" effect="plain">{{ report.lastWeekDelayed.length + overdueDemandTracks.length }}</el-tag>
             <span class="section-hint">应完成而未完成的全部任务（含未启动），计划结束日期早于上周末（{{ report.lastWeekEnd }}）</span>
           </div>
         </template>
-        <el-empty v-if="report.lastWeekDelayed.length === 0" description="无历史延期任务" :image-size="60" />
+        <el-empty
+          v-if="report.lastWeekDelayed.length === 0 && overdueDemandTracks.length === 0"
+          description="无历史延期任务"
+          :image-size="60"
+        />
         <div v-else class="delay-list">
           <div v-for="d in historyDelayedShown" :key="d.task.taskId" class="delay-row">
             <task-board-card :task="d.task" :project-name="d.task.projectName" :current-user-id="currentUserId" @detail="openDetail" />
@@ -58,6 +62,25 @@
           <div v-if="report.lastWeekDelayed.length > 50" class="delay-more">
             共 {{ report.lastWeekDelayed.length }} 条，当前展示逾期最久的前 50 条
           </div>
+          <!-- 迭代17.3+：逾期未完成的 E10 需求（超过子任务最晚预计结束仍未完成，从需求跟踪板块移入） -->
+          <template v-if="overdueDemandTracks.length">
+            <div class="overdue-demand-title">
+              📮 逾期未完成需求（超子任务最晚预计结束仍未完成）
+              <el-tag type="danger" effect="plain" size="small">{{ overdueDemandTracks.length }}</el-tag>
+            </div>
+            <div
+              v-for="d in overdueDemandTracks"
+              :key="'od-' + d.bizId"
+              class="overdue-demand-row"
+              @click="gotoDemandTrack"
+            >
+              <span class="overdue-name">{{ d.parentTitle ? d.parentTitle + ' · ' : '' }}{{ d.title }}</span>
+              <span class="overdue-meta">👤 {{ d.executorName || '—' }}</span>
+              <span class="overdue-meta">接收 {{ fmtTsDate(d.receiveTime) }}</span>
+              <span class="overdue-meta">最晚 {{ d.expectDate || '—' }}</span>
+              <el-tag type="danger" effect="dark" size="small">逾期 {{ d.overdueDays ?? '—' }} 天</el-tag>
+            </div>
+          </template>
         </div>
       </el-card>
 
@@ -391,19 +414,25 @@ const demandStatusFilter = ref('all')
 const filteredDemandTracks = computed(() =>
   (demandTracks.value || []).filter(
     (d) =>
+      // 迭代17.3+：逾期未完成需求归「历史延期」板块展示，需求跟踪区块排除
+      !d.overdue &&
       (demandSourceFilter.value === 'all' || d.source === demandSourceFilter.value) &&
       // 迭代17.3：已立项行仅在「全部状态」时显示，不参与具体状态筛选
       (demandStatusFilter.value === 'all' || (!d.converted && d.status === demandStatusFilter.value))
   )
 )
+// 逾期未完成需求（E10）：渲染到「历史延期」区块的小节
+const overdueDemandTracks = computed(
+  () => (demandTracks.value || []).filter((d) => d.overdue && d.source === 'oa')
+)
 const demandTrackingCount = computed(
-  () => (demandTracks.value || []).filter((d) => !d.converted && d.status !== 'completed').length
+  () => (demandTracks.value || []).filter((d) => !d.converted && !d.overdue && d.status !== 'completed').length
 )
 const demandNotStartedCount = computed(
-  () => (demandTracks.value || []).filter((d) => !d.converted && d.status === 'received').length
+  () => (demandTracks.value || []).filter((d) => !d.converted && !d.overdue && d.status === 'received').length
 )
 const demandStaleCount = computed(
-  () => (demandTracks.value || []).filter((d) => !d.converted && d.stale && d.status !== 'completed').length
+  () => (demandTracks.value || []).filter((d) => !d.converted && !d.overdue && d.stale && d.status !== 'completed').length
 )
 
 const demandStatusText = (s?: string) =>
@@ -411,10 +440,13 @@ const demandStatusText = (s?: string) =>
 const demandStatusTag = (s?: string) =>
   ({ received: 'warning', confirmed: 'primary', started: 'success', completed: 'info' } as Record<string, string>)[s as string] || 'info'
 
-async function loadDemandTracks(userId?: number) {
+async function loadDemandTracks(userId?: number, date?: string) {
   try {
+    const params: { userId?: number; date?: string } = {}
+    if (userId) params.userId = userId
+    if (date) params.date = date
     demandTracks.value = ((await getDemandTrackList(
-      userId ? { userId } : undefined
+      Object.keys(params).length ? params : undefined
     )) as DemandTrackItemVO[]) || []
   } catch (e) {
     console.error('加载需求任务跟踪失败', e)
@@ -471,6 +503,11 @@ const gotoProject = (projectId?: string) => {
   router.push({ name: 'PmsProjectDetail', params: { id: String(projectId) } })
 }
 
+// 逾期未完成需求：跳转 OA 需求跟踪页（全量台账处理）
+const gotoDemandTrack = () => {
+  router.push({ name: 'PmsDemandTrack' })
+}
+
 const load = async () => {
   if (!baseDate.value) {
     ElMessage.warning('请选择基准日期')
@@ -490,8 +527,11 @@ const load = async () => {
     // 空选择：管理员按「全公司」、其余按「本人」——后端 resolveReportOwners 已处理
     const data = await getWeeklyReport(params)
     Object.assign(report, data || {})
-    // 需求任务跟踪（人员口径与周报一致；全公司视图下仍按本人/首个选中人）
-    await loadDemandTracks(params.userId ? Number(params.userId) || undefined : undefined)
+    // 需求任务跟踪（人员口径与周报一致；全公司视图下仍按本人/首个选中人；周口径跟基准日期联动）
+    await loadDemandTracks(
+      params.userId ? Number(params.userId) || undefined : undefined,
+      params.date
+    )
   } catch (e) {
     console.error('加载周报失败', e)
   } finally {
@@ -562,6 +602,45 @@ onMounted(async () => {
 }
 .cursor-pointer {
   cursor: pointer;
+}
+/* 迭代17.3+：历史延期区块内的逾期未完成需求小节 */
+.overdue-demand-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d2129;
+  margin: 14px 0 8px;
+}
+.overdue-demand-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 12px;
+  border: 1px solid #fde2e2;
+  border-radius: 6px;
+  background: #fff7f7;
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+.overdue-demand-row:hover {
+  border-color: #f53f3f;
+}
+.overdue-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d2129;
+}
+.overdue-meta {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: #86909c;
 }
 .section {
   margin-bottom: 16px;
