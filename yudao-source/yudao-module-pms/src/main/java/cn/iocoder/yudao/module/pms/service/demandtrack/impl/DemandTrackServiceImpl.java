@@ -676,6 +676,8 @@ public class DemandTrackServiceImpl implements DemandTrackService {
      * ① 未完成 → 一直挂（超期带 overdue 标志归历史延期板块，未超期归需求任务跟踪板块）；
      * ② 已完成 → 需求任务跟踪不显示；完成时间落在基准周（基线范围）内 → completedInWeek=true 返回（前端归「上周应完成」完成统计）；
      * ③ 已完成且完成时间不在基准周内 → 不返回；converted（已立项置灰行）无条件保留。
+     * 逾期起算：deadline（子任务最晚预计结束/期望完成）与接收日期孰晚——E10 存量补推的需求
+     * （接收时间晚于期望完成日期）从接收日起算，不误判「刚接收就逾期」。
      *
      * @return 是否保留该行
      */
@@ -685,9 +687,14 @@ public class DemandTrackServiceImpl implements DemandTrackService {
         }
         boolean unfinished = !"completed".equals(vo.getStatus());
         if (unfinished) {
-            if (deadline != null && baseDate.isAfter(deadline)) {
+            LocalDate effective = deadline;
+            if (deadline != null && vo.getReceiveTime() != null
+                    && vo.getReceiveTime().toLocalDate().isAfter(deadline)) {
+                effective = vo.getReceiveTime().toLocalDate();
+            }
+            if (effective != null && baseDate.isAfter(effective)) {
                 vo.setOverdue(true);
-                vo.setOverdueDays(java.time.temporal.ChronoUnit.DAYS.between(deadline, baseDate));
+                vo.setOverdueDays(java.time.temporal.ChronoUnit.DAYS.between(effective, baseDate));
             }
             return true;
         }

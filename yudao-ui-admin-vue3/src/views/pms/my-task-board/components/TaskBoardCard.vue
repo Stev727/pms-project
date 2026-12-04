@@ -128,18 +128,23 @@ const helperNamesFull = computed(() => {
   const idList = ids.split(',').map((s: string) => s.trim()).filter(Boolean)
   return idList.map((id: string) => getUserName(Number(id) || id)).filter(Boolean).join('、')
 })
-// 日期短格式：与当前年同年的日期省去年份（'2026-12-04' → '12-04'），窄列省 ~50px；跨年保留完整
+// 日期短格式：与当前年同年的日期省去年份（'2026-12-04' → '12-04'）；跨年时两个日期都带年份（'2025-08-13 ~ 2026-06-15'，避免 08-13~06-15 视觉倒挂歧义）
 const fmtShortDate = (d?: string | Date | null) => {
   const s = d == null ? '' : formatDate(d)
   if (!s || s === '-') return ''
   const y = String(new Date().getFullYear())
   return s.startsWith(y + '-') ? s.slice(5) : s
 }
-// 计划日期：同年 '12-04 ~ 12-18'；跨年各自保留年份；title 悬浮显示完整
+// 计划日期：同年 '12-04 ~ 12-18'；起止年份不同（跨年）→ 两个都带年份 '2025-08-13 ~ 2026-06-15'（避免 08-13~06-15 视觉倒挂歧义）；title 悬浮显示完整
 const planDateText = computed(() => {
+  const fs = props.task.planStartDate == null ? '' : formatDate(props.task.planStartDate)
+  const fe = props.task.planEndDate == null ? '' : formatDate(props.task.planEndDate)
+  if (!fs && !fe) return '—'
+  if (fs && fe && fs.slice(0, 4) !== fe.slice(0, 4)) {
+    return fs + ' ~ ' + fe
+  }
   const a = fmtShortDate(props.task.planStartDate)
   const b = fmtShortDate(props.task.planEndDate)
-  if (!a && !b) return '—'
   return (a || '—') + ' ~ ' + (b || '—')
 })
 const planDateTitle = computed(() =>

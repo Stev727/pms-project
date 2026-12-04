@@ -55,9 +55,6 @@
         <div v-else class="delay-list">
           <div v-for="d in historyDelayedShown" :key="d.task.taskId" class="delay-row">
             <task-board-card :task="d.task" :project-name="d.task.projectName" :current-user-id="currentUserId" @detail="openDetail" />
-            <el-tag type="danger" effect="dark" class="delay-badge">
-              逾期 {{ d.overdueDays }} 天
-            </el-tag>
           </div>
           <div v-if="report.lastWeekDelayed.length > 50" class="delay-more">
             共 {{ report.lastWeekDelayed.length }} 条，当前展示逾期最久的前 50 条
@@ -90,17 +87,13 @@
           <div class="section-header">
             <span class="section-title">📌 上周应完成</span>
             <el-tag type="primary" effect="plain">应完成 {{ report.lastWeekDue.length }}</el-tag>
-            <el-tag type="success" effect="plain">已完成 {{ lastWeekDueCompletedCount + completedInWeekDemandTracks.length }}</el-tag>
+            <el-tag type="success" effect="plain">已完成 {{ lastWeekDueCompletedCount }}</el-tag>
             <span class="section-hint">计划结束日期落在上周（{{ report.lastWeekStart }} ~ {{ report.lastWeekEnd }}）的任务；未完成即延期</span>
           </div>
         </template>
-        <el-empty
-          v-if="report.lastWeekDue.length === 0 && completedInWeekDemandTracks.length === 0"
-          description="上周无应完成任务"
-          :image-size="60"
-        />
+        <el-empty v-if="report.lastWeekDue.length === 0" description="上周无应完成任务" :image-size="60" />
         <div v-else class="task-list">
-          <task-board-card v-if="report.lastWeekDue.length" :show-header="true" />
+          <task-board-card :show-header="true" />
           <task-board-card
             v-for="t in report.lastWeekDue"
             :key="t.taskId"
@@ -109,24 +102,6 @@
             :current-user-id="currentUserId"
             @detail="openDetail"
           />
-          <!-- 迭代17.3+：基线（基准周）范围内完成的需求/日常任务 → 计入本区块完成统计 -->
-          <template v-if="completedInWeekDemandTracks.length">
-            <div class="done-demand-title">
-              ✅ 基线内完成的需求（{{ report.weekStart }} ~ {{ report.weekEnd }}）
-              <el-tag type="success" effect="plain" size="small">{{ completedInWeekDemandTracks.length }}</el-tag>
-            </div>
-            <div
-              v-for="d in completedInWeekDemandTracks"
-              :key="'dw-' + d.bizId"
-              class="done-demand-row"
-              @click="gotoDemandTrack"
-            >
-              <span class="done-name">{{ d.parentTitle ? d.parentTitle + ' · ' : '' }}{{ d.title }}</span>
-              <span class="done-meta">👤 {{ d.executorName || '—' }}</span>
-              <span class="done-meta">接收 {{ fmtTsDate(d.receiveTime) }}</span>
-              <el-tag type="success" effect="dark" size="small">完成 {{ fmtTsDate(d.completeTime) }}</el-tag>
-            </div>
-          </template>
         </div>
       </el-card>
 
@@ -449,10 +424,6 @@ const filteredDemandTracks = computed(() =>
 const overdueDemandTracks = computed(
   () => (demandTracks.value || []).filter((d) => d.overdue && d.source === 'oa')
 )
-// 基线内完成的需求/日常任务：渲染到「上周应完成」区块完成统计小节
-const completedInWeekDemandTracks = computed(
-  () => (demandTracks.value || []).filter((d) => d.completedInWeek)
-)
 const demandTrackingCount = computed(
   () => (demandTracks.value || []).filter((d) => !d.converted && !d.overdue && d.status !== 'completed').length
 )
@@ -670,45 +641,6 @@ onMounted(async () => {
   font-size: 12px;
   color: #86909c;
 }
-/* 迭代17.3+：「上周应完成」区块内基线完成需求小节（绿色调） */
-.done-demand-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #1d2129;
-  margin: 14px 0 8px;
-}
-.done-demand-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 8px 12px;
-  border: 1px solid #e8f3e8;
-  border-radius: 6px;
-  background: #f7fbf7;
-  margin-bottom: 8px;
-  cursor: pointer;
-}
-.done-demand-row:hover {
-  border-color: #00b42a;
-}
-.done-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  font-weight: 600;
-  color: #1d2129;
-}
-.done-meta {
-  flex-shrink: 0;
-  font-size: 12px;
-  color: #86909c;
-}
 .section {
   margin-bottom: 16px;
 }
@@ -746,15 +678,8 @@ onMounted(async () => {
   font-size: 12px;
 }
 .delay-row {
-  /* 逾期徽标不悬浮覆盖卡片（小屏下会压住状态/审核列），改为卡片下方右对齐独立行 */
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.delay-badge {
-  align-self: flex-end;
-  margin-right: 12px;
-  font-weight: 600;
+  /* 任务卡内部「延期」列已显示延期天数（红 tag），不再叠加外部徽标（曾造成视觉错位） */
+  display: block;
 }
 .change-list {
   display: flex;
