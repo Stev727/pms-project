@@ -54,7 +54,7 @@
         />
         <div v-else class="delay-list">
           <div v-for="d in historyDelayedShown" :key="d.task.taskId" class="delay-row">
-            <task-board-card :task="d.task" :project-name="d.task.projectName" :current-user-id="currentUserId" @detail="openDetail" />
+            <task-board-card :task="d.task" :project-name="d.task.projectName" :current-user-id="viewUserId" @detail="openDetail" />
           </div>
           <div v-if="report.lastWeekDelayed.length > 50" class="delay-more">
             共 {{ report.lastWeekDelayed.length }} 条，当前展示逾期最久的前 50 条
@@ -99,7 +99,7 @@
             :key="t.taskId"
             :task="t"
             :project-name="t.projectName"
-            :current-user-id="currentUserId"
+            :current-user-id="viewUserId"
             @detail="openDetail"
           />
         </div>
@@ -122,7 +122,7 @@
             :key="t.taskId"
             :task="t"
             :project-name="t.projectName"
-            :current-user-id="currentUserId"
+            :current-user-id="viewUserId"
             @detail="openDetail"
           />
         </div>
@@ -297,7 +297,7 @@
             :key="t.taskId"
             :task="t"
             :project-name="t.projectName"
-            :current-user-id="currentUserId"
+            :current-user-id="viewUserId"
             @detail="openDetail"
           />
         </div>
@@ -360,6 +360,9 @@ const { userList, ensureLoaded: ensureUsersLoaded } = useUserNames()
 const userStore = useUserStore()
 const router = useRouter()
 const currentUserId = computed(() => userStore.getUser?.id)
+// 协助人底色判定视角：跟「当前查看的人」走（管理员切换看某人时，以该人的协助角色标蓝），
+// 周报接口返回 targetUserId；空时回落登录人 —— 保证所有区块判定统一
+const viewUserId = computed(() => report.targetUserId || currentUserId.value)
 
 const loading = ref(false)
 const baseDate = ref<string>(formatDate(new Date(), 'YYYY-MM-DD'))
