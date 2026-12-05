@@ -761,29 +761,33 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             vo.setSubtaskCompleted(completed);
             vo.setSubtasks(subVOs);
 
-            // 分配耗时：主需求接收 → 首个子任务接收（receive_time 为 E10 推送的业务时间，
-            // 与主需求 receive_time 同时区口径；不依赖 DB CURRENT_TIMESTAMP 自动列）
-            LocalDateTime firstSub = subs.stream()
-                    .map(PmsDemandTrackTaskDO::getReceiveTime)
-                    .filter(Objects::nonNull)
-                    .min(Comparator.naturalOrder())
-                    .orElse(null);
-            if (firstSub == null) {
-                firstSub = subs.stream()
-                        .map(PmsDemandTrackTaskDO::getCreateTime)
+            // 耗时口径（2026-12-05 调整）：已立项行不再计算（项目机制承接，显示 —）；
+            // 仅天维度（不足一天按 1 天），不再精确到时分
+            if (d.getProjectId() == null) {
+                // 分配耗时：主需求接收 → 首个子任务接收（receive_time 为 E10 推送的业务时间，
+                // 与主需求 receive_time 同时区口径；不依赖 DB CURRENT_TIMESTAMP 自动列）
+                LocalDateTime firstSub = subs.stream()
+                        .map(PmsDemandTrackTaskDO::getReceiveTime)
                         .filter(Objects::nonNull)
                         .min(Comparator.naturalOrder())
                         .orElse(null);
-            }
-            if (d.getReceiveTime() != null && firstSub != null && firstSub.isAfter(d.getReceiveTime())) {
-                vo.setAllocDuration(formatDuration(Duration.between(d.getReceiveTime(), firstSub)));
-            }
-            // 总耗时：接收 → 完成（未完成 = 接收至今）
-            if (d.getReceiveTime() != null) {
-                LocalDateTime end = d.getCompleteTime() != null ? d.getCompleteTime() : LocalDateTime.now();
-                if (end.isAfter(d.getReceiveTime())) {
-                    String dur = formatDuration(Duration.between(d.getReceiveTime(), end));
-                    vo.setTotalDuration(d.getCompleteTime() != null ? dur : dur + " · 进行中");
+                if (firstSub == null) {
+                    firstSub = subs.stream()
+                            .map(PmsDemandTrackTaskDO::getCreateTime)
+                            .filter(Objects::nonNull)
+                            .min(Comparator.naturalOrder())
+                            .orElse(null);
+                }
+                if (d.getReceiveTime() != null && firstSub != null && firstSub.isAfter(d.getReceiveTime())) {
+                    vo.setAllocDuration(formatDuration(Duration.between(d.getReceiveTime(), firstSub)));
+                }
+                // 总耗时：接收 → 完成（未完成 = 接收至今）
+                if (d.getReceiveTime() != null) {
+                    LocalDateTime end = d.getCompleteTime() != null ? d.getCompleteTime() : LocalDateTime.now();
+                    if (end.isAfter(d.getReceiveTime())) {
+                        String dur = formatDuration(Duration.between(d.getReceiveTime(), end));
+                        vo.setTotalDuration(d.getCompleteTime() != null ? dur : dur + " · 进行中");
+                    }
                 }
             }
             list.add(vo);
@@ -897,24 +901,16 @@ public class DemandTrackServiceImpl implements DemandTrackService {
 
     // ========== 私有工具 ==========
 
-    /** 时长格式化：'2天3小时' / '6小时' / '45分钟' */
+    /** 时长格式化（2026-12-05 调整）：天维度（不足一天按 1 天），不再精确到时分 */
     private String formatDuration(Duration d) {
         if (d == null) {
             return null;
         }
-        long hours = d.toHours();
-        long days = hours / 24;
-        long remainHours = hours % 24;
-        if (days > 0 && remainHours > 0) {
-            return days + "天" + remainHours + "小时";
+        long days = d.toDays();
+        if (days < 1) {
+            return "1 天";
         }
-        if (days > 0) {
-            return days + "天";
-        }
-        if (remainHours > 0) {
-            return remainHours + "小时";
-        }
-        return Math.max(d.toMinutes(), 0) + "分钟";
+        return days + " 天";
     }
 
     /** 子任务 DO → VO（周报看板主需求行展开 / OA 需求跟踪页面共用装配） */
