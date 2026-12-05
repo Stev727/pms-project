@@ -1,5 +1,5 @@
 <template>
-  <el-drawer v-model="drawerVisible" :size="720" :with-header="false" :close-on-click-modal="false">
+  <el-drawer v-model="drawerVisible" :size="720" :with-header="false" :close-on-click-modal="true">
     <div class="task-drawer">
       <!-- 顶部标题栏 -->
       <div class="drawer-header">
