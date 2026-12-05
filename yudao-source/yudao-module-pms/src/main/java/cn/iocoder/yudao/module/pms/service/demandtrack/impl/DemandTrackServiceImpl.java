@@ -639,6 +639,10 @@ public class DemandTrackServiceImpl implements DemandTrackService {
                 }
                 vo.setExpectDate(t.getPlanEndDate());
                 fillStayDays(vo, today, t.getUpdateTime() != null ? t.getUpdateTime() : LocalDateTime.now());
+                // 2026-12-05：已暂停任务不进周报看板（需求任务跟踪区块同步排除）
+                if ("paused".equals(t.getCompleteStatus())) {
+                    continue;
+                }
                 // 周报口径与需求统一：未完成挂/超期归历史延期（前端仅渲染 OA 来源小节）；本周完成归「上周应完成」；其余不显示
                 if (!applyWeeklyScope(vo, false, baseDate, t.getPlanEndDate())) {
                     continue;

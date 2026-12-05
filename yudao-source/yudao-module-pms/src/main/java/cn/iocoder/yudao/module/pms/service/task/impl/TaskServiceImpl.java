@@ -2327,8 +2327,10 @@ public class TaskServiceImpl implements TaskService {
         vo.setIsLeader(scope.isLeader);
 
         // A 上周应完成（计划结束日期落上周的全部任务，不限状态；已完成显示完成日期，未完成即延期）
+        // 2026-12-05：已暂停任务不进周报看板（项目暂停后任务不参与周报统计）
         List<PmsTaskDO> due = queryOwned(owners, isAll, w -> w
                 .isNotNull(PmsTaskDO::getPlanEndDate)
+                .ne(PmsTaskDO::getCompleteStatus, "paused")
                 .between(PmsTaskDO::getPlanEndDate, lastWeekStart, lastWeekEnd));
         // 排序：已完成在前（按实际完成日期降序），未完成在后（按计划结束日期升序）
         due.sort((a, b) -> {
@@ -2347,8 +2349,9 @@ public class TaskServiceImpl implements TaskService {
         vo.setLastWeekDue(due);
 
         // B 本周计划（未完成 + 计划窗口与本周重叠，且必须有计划开始日期）
+        // 2026-12-05：已暂停任务不进周报看板
         List<String> notCompleted = List.of("not_started", "pending_accept", "in_progress",
-                "completion_pending_review", "pending_review", "delayed", "rejected", "paused");
+                "completion_pending_review", "pending_review", "delayed", "rejected");
         List<PmsTaskDO> plan = queryOwned(owners, isAll, w -> w
                 .in(PmsTaskDO::getCompleteStatus, notCompleted)
                 .isNotNull(PmsTaskDO::getPlanStartDate)
@@ -2365,8 +2368,9 @@ public class TaskServiceImpl implements TaskService {
         vo.setFuturePlans(future);
 
         // C 历史延期（应完成而未完成的全部任务，含未启动；截至上周末）
+        // 2026-12-05：已暂停任务不进周报看板（与 A/B/E 口径一致）
         List<String> overdueStatuses = List.of("not_started", "pending_accept", "in_progress",
-                "completion_pending_review", "pending_review", "delayed", "rejected", "paused");
+                "completion_pending_review", "pending_review", "delayed", "rejected");
         List<PmsTaskDO> delayed = queryOwned(owners, isAll, w -> w
                 .in(PmsTaskDO::getCompleteStatus, overdueStatuses)
                 .le(PmsTaskDO::getPlanEndDate, lastWeekEnd));
