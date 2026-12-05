@@ -17,7 +17,7 @@
   <div
     v-else
     class="task-row"
-    :class="{ 'hide-project': hideProject }"
+    :class="{ 'hide-project': hideProject, 'helper-row': isHelperSelf }"
     @click="emit('detail', task)"
   >
     <!-- 项目名称（独立列；日常任务留空） -->
@@ -112,6 +112,18 @@ const isDaily = computed(() =>
   props.task.projectId === null || props.task.projectId === undefined || props.task.projectId === 0
 )
 const ownerName = computed(() => getUserName(props.task.mainOwnerId))
+// 我只是协助人（非主负责人但 helperIds 含当前用户）：行加浅蓝底+左侧蓝条，周报/看板一眼识别角色
+const isHelperSelf = computed(() => {
+  const cu = props.currentUserId
+  if (!cu || props.task.mainOwnerId == null) {
+    return false
+  }
+  if (String(props.task.mainOwnerId) === String(cu)) {
+    return false
+  }
+  const ids = (props.task.helperIds || '').split(',').map((s: string) => s.trim()).filter(Boolean)
+  return ids.some((id: string) => id === String(cu))
+})
 // 协助人：helperIds 是逗号分隔的用户ID字符串
 const helperNames = computed(() => {
   const ids = props.task.helperIds
@@ -249,6 +261,15 @@ const canSubmitReview = computed(() => {
 .task-row:hover {
   background: #f7f8fa;
   border-color: #c9cdd4;
+}
+/* 我作为协助人的任务行：浅蓝底+左侧蓝条（区别于主负责任务的白底） */
+.task-row.helper-row {
+  background: #f0f7ff;
+  border-left: 3px solid #409eff;
+}
+.task-row.helper-row:hover {
+  background: #e8f3ff;
+  border-color: #b6d8ff;
 }
 /* 表头行 */
 .task-header {
