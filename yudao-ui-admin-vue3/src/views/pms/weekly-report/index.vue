@@ -100,6 +100,7 @@
             :task="t"
             :project-name="t.projectName"
             :current-user-id="viewUserId"
+            :mark-overdue="true"
             @detail="openDetail"
           />
         </div>

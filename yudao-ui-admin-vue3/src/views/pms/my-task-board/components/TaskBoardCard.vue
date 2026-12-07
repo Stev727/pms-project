@@ -17,7 +17,7 @@
   <div
     v-else
     class="task-row"
-    :class="{ 'hide-project': hideProject, 'helper-row': isHelperSelf }"
+    :class="{ 'hide-project': hideProject, 'helper-row': isHelperSelf, 'overdue-row': markOverdue && isOverdue }"
     @click="emit('detail', task)"
   >
     <!-- 项目名称（独立列；日常任务留空） -->
@@ -102,6 +102,8 @@ const props = defineProps<{
   hideProject?: boolean
   /** 是否渲染为表头行（显示列标题而非数据） */
   showHeader?: boolean
+  /** 标记逾期未完成行（浅红底+左侧红条；用于「上周应完成」标识与历史延期重复的行，2026-12-07） */
+  markOverdue?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -180,6 +182,8 @@ const typeName = computed(() => {
 })
 // 延期天数：未完成且计划结束日期早于今天
 const delayDays = computed(() => calcDelayDays(props.task.planEndDate, props.task.completeStatus))
+// 逾期未完成（计划结束已过且未完成）——配合 markOverdue 显示浅红底
+const isOverdue = computed(() => delayDays.value > 0)
 // 延期完成天数：已完成但实际完成日期晚于计划结束日期（延期后完成的任务也要体现延期事实）
 const completionDelayDays = computed(() => {
   if (props.task?.completeStatus !== 'completed') return 0
@@ -272,6 +276,15 @@ const canSubmitReview = computed(() => {
 .task-row.helper-row:hover {
   background: #e8f3ff;
   border-color: #b6d8ff;
+}
+/* 逾期未完成行（markOverdue 场景，如「上周应完成」里与历史延期重复的行）：浅红底+左侧红条 */
+.task-row.overdue-row {
+  background: #fff1f0;
+  border-left: 3px solid #f53f3f;
+}
+.task-row.overdue-row:hover {
+  background: #ffece8;
+  border-color: #ffcdc7;
 }
 /* 表头行 */
 .task-header {
