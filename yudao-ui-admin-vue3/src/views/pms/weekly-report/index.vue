@@ -139,7 +139,6 @@
             <el-select v-model="demandSourceFilter" size="small" class="demand-filter" placeholder="来源">
               <el-option label="全部来源" value="all" />
               <el-option label="OA提报" value="oa" />
-              <el-option label="日常任务" value="daily" />
             </el-select>
             <el-select v-model="demandStatusFilter" size="small" class="demand-filter" placeholder="状态">
               <el-option label="全部状态" value="all" />
@@ -159,6 +158,7 @@
           stripe
           size="small"
           row-class-name="demandRowClass"
+          @row-click="openDemandDetail"
         >
           <el-table-column type="expand" width="36">
             <template #default="{ row }">
@@ -339,6 +339,53 @@
 
     <!-- 任务详情抽屉（复用项目详情抽屉，只读为主） -->
     <TaskDetailDrawer ref="taskDrawerRef" />
+
+    <!-- OA 需求详情抽屉（需求任务跟踪行点击快速查看） -->
+    <el-drawer v-model="oaDrawerVisible" :size="480" :close-on-click-modal="true" title="OA 需求详情">
+      <div v-if="oaDrawerRow" class="oa-detail">
+        <div class="oa-detail-title">{{ oaDrawerRow.title }}</div>
+        <el-descriptions :column="1" border size="small" class="oa-desc">
+          <el-descriptions-item label="流程编号">{{ oaDrawerRow.bizId }}</el-descriptions-item>
+          <el-descriptions-item label="主需求" v-if="oaDrawerRow.parentTitle">{{ oaDrawerRow.parentTitle }}</el-descriptions-item>
+          <el-descriptions-item label="申请人">{{ oaDrawerRow.applicant || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="执行人">{{ oaDrawerRow.executorName || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="状态">
+            <el-tag :type="demandStatusTag(oaDrawerRow.status)" size="small" effect="plain">
+              {{ demandStatusText(oaDrawerRow.status) }}
+            </el-tag>
+            <el-tag v-if="oaDrawerRow.converted" type="success" size="small" effect="plain" class="ml-4px">已立项</el-tag>
+            <el-tag v-if="oaDrawerRow.overdue" type="danger" size="small" effect="plain" class="ml-4px">
+              逾期 {{ oaDrawerRow.overdueDays ?? '—' }} 天
+            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="接收时间">{{ fmtTs(oaDrawerRow.receiveTime) }}</el-descriptions-item>
+          <el-descriptions-item label="开始执行">{{ fmtTs(oaDrawerRow.startTime) === '—' ? '—' : fmtTs(oaDrawerRow.startTime) }}</el-descriptions-item>
+          <el-descriptions-item label="期望完成">{{ oaDrawerRow.expectDate || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="呆滞/执行">
+            <span v-if="oaDrawerRow.status === 'completed'">执行 {{ oaDrawerRow.execDays ?? '—' }} 天</span>
+            <span v-else>{{ oaDrawerRow.stayDays ?? 0 }} 天{{ oaDrawerRow.stale ? '（呆滞）' : '' }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="说明" :span="1">{{ oaDrawerRow.remark || '—' }}</el-descriptions-item>
+        </el-descriptions>
+        <template v-if="oaDrawerRow.subtasks && oaDrawerRow.subtasks.length">
+          <div class="oa-subtask-title">子任务明细（{{ oaDrawerRow.subtasks.length }} 个，已完成 {{ oaDrawerRow.subtasks.filter(s => s.status === 'completed').length }}）</div>
+          <el-table :data="oaDrawerRow.subtasks" border size="small">
+            <el-table-column label="子任务" prop="taskName" min-width="140" show-overflow-tooltip />
+            <el-table-column label="执行人" width="80" align="center">
+              <template #default="{ row: t }">{{ t.executorName || '-' }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="70" align="center">
+              <template #default="{ row: t }">
+                <el-tag :type="demandStatusTag(t.status)" size="small" effect="plain">{{ demandStatusText(t.status) }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="预计起止" width="150" align="center">
+              <template #default="{ row: t }">{{ fmtDay(t.planStartDate) }} ~ {{ fmtDay(t.planEndDate) }}</template>
+            </el-table-column>
+          </el-table>
+        </template>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -462,6 +509,22 @@ function openDemandTask(row: DemandTrackItemVO) {
 }
 const taskDrawerRef = ref()
 const openDetail = (task: TaskVO) => taskDrawerRef.value?.open(task)
+
+// OA 需求行点击 → 右侧抽屉快速查看详情（2026-12-07）；已立项行跳项目详情
+const oaDrawerVisible = ref(false)
+const oaDrawerRow = ref<DemandTrackItemVO | null>(null)
+function openDemandDetail(row: DemandTrackItemVO) {
+  if (row.source === 'daily') {
+    openDemandTask(row)
+    return
+  }
+  if (row.converted && row.projectId) {
+    gotoProject(row.projectId)
+    return
+  }
+  oaDrawerRow.value = row
+  oaDrawerVisible.value = true
+}
 
 // 方案2：精确前后值格式化（状态→中文标签；进度→百分比）
 const formatChangeValue = (op?: string, v?: string) => {
@@ -643,6 +706,23 @@ onMounted(async () => {
   flex-shrink: 0;
   font-size: 12px;
   color: #86909c;
+}
+/* OA 需求详情抽屉（2026-12-07） */
+.oa-detail-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #1d2129;
+  margin-bottom: 12px;
+  line-height: 1.5;
+}
+.oa-subtask-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d2129;
+  margin: 14px 0 8px;
+}
+.ml-4px {
+  margin-left: 4px;
 }
 .section {
   margin-bottom: 16px;

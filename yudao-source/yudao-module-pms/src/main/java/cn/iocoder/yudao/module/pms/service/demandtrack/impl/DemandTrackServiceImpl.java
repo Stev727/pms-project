@@ -610,46 +610,8 @@ public class DemandTrackServiceImpl implements DemandTrackService {
             }
         }
 
-        // 2. PMS 日常任务（无项目；本人负责或协助）
-        //    迭代17.2：排除 OA 同步生成的任务——该类子任务已在上方以 OA 视角展示（需求跟踪区块），不重复出日常任务行
-        List<PmsTaskDO> dailyTasks = taskMapper.selectList(new LambdaQueryWrapperX<PmsTaskDO>()
-                .isNull(PmsTaskDO::getProjectId)
-                .and(w -> w.isNull(PmsTaskDO::getOriginType).or().ne(PmsTaskDO::getOriginType, OA_TASK_ORIGIN))
-                .apply("(main_owner_id = " + owner + " OR (helper_ids IS NOT NULL AND FIND_IN_SET(" + owner + ", helper_ids)))"));
-        if (!dailyTasks.isEmpty()) {
-            // 开始执行时间：任务日志中首次进入 in_progress 的 status_change 时间
-            Map<Long, LocalDateTime> startMap = queryDailyTaskStartTimes(
-                    dailyTasks.stream().map(PmsTaskDO::getTaskId).collect(Collectors.toList()));
-            for (PmsTaskDO t : dailyTasks) {
-                DemandTrackItemVO vo = new DemandTrackItemVO();
-                vo.setSource("daily");
-                vo.setBizId(String.valueOf(t.getTaskId()));
-                vo.setTitle(t.getTaskName());
-                vo.setExecutorName(resolveName(t.getMainOwnerId()));
-                vo.setReceiveTime(t.getCreateTime());
-                vo.setStartTime(startMap.get(t.getTaskId()));
-                String st = t.getCompleteStatus();
-                if ("completed".equals(st) || "completion_pending_review".equals(st)) {
-                    vo.setStatus("completed");
-                    vo.setCompleteTime(t.getUpdateTime());
-                } else if (vo.getStartTime() != null || "in_progress".equals(st) || "pending_accept".equals(st)) {
-                    vo.setStatus("started");
-                } else {
-                    vo.setStatus("received");
-                }
-                vo.setExpectDate(t.getPlanEndDate());
-                fillStayDays(vo, today, t.getUpdateTime() != null ? t.getUpdateTime() : LocalDateTime.now());
-                // 2026-12-05：已暂停任务不进周报看板（需求任务跟踪区块同步排除）
-                if ("paused".equals(t.getCompleteStatus())) {
-                    continue;
-                }
-                // 周报口径与需求统一：未完成挂/超期归历史延期（前端仅渲染 OA 来源小节）；本周完成归「上周应完成」；其余不显示
-                if (!applyWeeklyScope(vo, false, baseDate, t.getPlanEndDate())) {
-                    continue;
-                }
-                result.add(vo);
-            }
-        }
+        // 2. PMS 日常任务不再进入周报「需求任务跟踪」板块（2026-12-07 定稿：该板块只放 E10 接口同步的 OA 需求；
+        //    日常任务由「本周计划」等任务卡区块承接）
 
         // 排序：跟踪中在前（呆滞降序），已完成在后，已立项行最后（置灰归档视角）
         result.sort((a, b) -> {
