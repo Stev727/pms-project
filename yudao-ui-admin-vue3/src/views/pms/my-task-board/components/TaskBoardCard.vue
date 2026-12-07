@@ -29,6 +29,8 @@
     <!-- 名称 + 标签 -->
     <div class="row-name" :title="task.taskName">
       <span class="name-text">{{ task.taskName }}</span>
+      <!-- OA 需求同步生成的任务：加来源标记（2026-12-07，周报历史延期等区块一眼识别） -->
+      <el-tag v-if="task.originType === 'oa'" type="primary" size="small" effect="dark" class="row-tag">OA</el-tag>
       <el-tag v-if="isDaily" type="warning" size="small" effect="plain" class="row-tag">日常</el-tag>
       <el-tag v-if="task.taskType" size="small" effect="plain" type="info" class="row-tag">{{ typeName }}</el-tag>
     </div>

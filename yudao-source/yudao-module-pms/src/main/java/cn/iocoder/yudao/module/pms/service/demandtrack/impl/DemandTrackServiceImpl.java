@@ -548,12 +548,13 @@ public class DemandTrackServiceImpl implements DemandTrackService {
                 continue;
             }
             fillStayDays(vo, today, d.getUpdateTime() != null ? d.getUpdateTime() : LocalDateTime.now());
-            // 周报口径判定：deadline = 子任务最晚预计结束（无子任务回退期望完成）
+            // 周报口径（2026-12-07 定稿）：deadline = 子任务最晚预计结束。
+            // 无子任务的 OA 需求不判逾期（不进历史延期），一直在需求跟踪板块挂接收时长——不再回退期望完成日期
             LocalDate mainDeadline = mainSubMap.getOrDefault(d.getId(), new ArrayList<>()).stream()
                     .map(PmsDemandTrackTaskDO::getPlanEndDate)
                     .filter(Objects::nonNull)
                     .max(Comparator.naturalOrder())
-                    .orElse(d.getExpectDate());
+                    .orElse(null);
             if (!applyWeeklyScope(vo, converted, baseDate, mainDeadline)) {
                 continue;
             }
