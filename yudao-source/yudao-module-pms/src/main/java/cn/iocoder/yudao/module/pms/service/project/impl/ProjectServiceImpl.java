@@ -343,7 +343,10 @@ public class ProjectServiceImpl implements ProjectService {
     @Override
     public List<PmsProjectDO> getProjectList(String projectType) {
         Long userId = SecurityFrameworkUtils.getLoginUserId();
-        boolean isAdmin = securityFrameworkService.hasAnyRoles("super_admin");
+        // 全量可见：超管 或 拥有「全量项目查看」权限点的角色（2026-12-11：部门全员看全部项目的场景，
+        // 新建角色绑定权限点 pms:project:viewall 即可，无需超管）
+        boolean isAdmin = securityFrameworkService.hasAnyRoles("super_admin")
+                || securityFrameworkService.hasAnyPermissions("pms:project:viewall");
 
         // 管理员看全部
         if (isAdmin) {
