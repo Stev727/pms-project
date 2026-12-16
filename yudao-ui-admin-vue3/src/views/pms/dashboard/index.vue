@@ -1,20 +1,12 @@
 <template>
   <div class="p-20px">
-    <!-- 筛选区：部门（子公司/部门树，联动全部图表）+ 项目名称搜索（时间范围已按确认去除） -->
+    <!-- 筛选区：公司下拉（普通用户只能选择自己的公司）+ 项目名称搜索（时间范围已按确认去除） -->
     <ContentWrap>
       <el-form :inline="true" class="mb-0">
-        <el-form-item v-if="deptTreeData.length > 0" label="部门">
-          <el-tree-select filterable :filter-node-method="(value, data) => !value || String(data.name || '').includes(value)"
-            v-model="selectedDeptId"
-            :data="deptTreeData"
-            :props="{ value: 'id', label: 'name', children: 'children' }"
-            node-key="id"
-            placeholder="全部可见部门"
-            clearable
-            check-strictly
-            style="width: 240px"
-            @change="loadData"
-          />
+        <el-form-item v-if="companyOptions.length > 0" label="公司">
+          <el-select v-model="selectedCompanyId" placeholder="全部公司" clearable filterable style="width: 260px" @change="loadData">
+            <el-option v-for="c in companyOptions" :key="c.id" :label="c.name" :value="c.id" />
+          </el-select>
         </el-form-item>
         <el-form-item label="项目名称">
           <el-input
@@ -111,20 +103,17 @@
 import {
   getDashboardProjects,
   getDashboardTasks,
-  getVisibleDeptTree,
-  buildDeptTree,
-  PmsDeptTreeNode
+  getSelectableCompanies,
+  PmsDeptVO
 } from '@/api/pms/dashboard'
 import * as echarts from 'echarts'
 import { ElMessage } from 'element-plus'
 import { calcDelayDays } from '../pms-utils'
 import { useUserNames } from '@/hooks/pms/useUserNames'
-import { useUserStore } from '@/store/modules/user'
 
 defineOptions({ name: 'PmsDashboard' })
 
 const { getUserName, ensureLoaded: ensureUsersLoaded } = useUserNames()
-const userStore = useUserStore()
 
 // ==================== 统一颜色规范 ====================
 const C = {
@@ -138,10 +127,9 @@ const C = {
 // ==================== 状态 ====================
 const projectList = ref<any[]>([])
 const taskList = ref<any[]>([])
-// #9 部门筛选器
-const deptTreeData = ref<PmsDeptTreeNode[]>([])
-const selectedDeptId = ref<number | string | undefined>(undefined)
-const userDeptIdLoaded = ref(false)
+// 公司下拉（2026-12-16）：普通用户只能选择自己的公司（后端只返回自己公司，仅 1 个选项）
+const companyOptions = ref<PmsDeptVO[]>([])
+const selectedCompanyId = ref<number | string | undefined>(undefined)
 // 项目名称搜索（联动全部图表）
 const searchProjectName = ref('')
 
@@ -591,28 +579,30 @@ const renderTaskByOwner = () => {
   })
 }
 
-// ==================== #9 部门筛选器初始化 ====================
-const loadDeptTree = async () => {
+// ==================== 公司下拉初始化 ====================
+/**
+ * 加载当前用户可选公司（后端按数据范围返回）：
+ * - 普通用户：仅自己所在公司（1 个选项）→ 自动选中并锁定视角
+ * - 超管/全局权限：全部公司 → 默认不选（=全部公司数据），可切换
+ */
+const loadCompanies = async () => {
   try {
-    const list = await getVisibleDeptTree()
-    deptTreeData.value = buildDeptTree(list || [])
-    if (deptTreeData.value.length === 0) return
-    if (userDeptIdLoaded.value) return
-    userDeptIdLoaded.value = true
-    const userDeptId = (userStore.getUser as any)?.deptId
-    if (userDeptId) {
-      const exists = (list || []).some((d) => d.id === userDeptId)
-      if (exists) selectedDeptId.value = userDeptId
+    const list = await getSelectableCompanies()
+    companyOptions.value = list || []
+    if (companyOptions.value.length === 1) {
+      // 普通用户只有自己公司：自动选中
+      selectedCompanyId.value = companyOptions.value[0].id
     }
   } catch (e) {
-    console.warn('加载部门树失败', e)
+    // 公司列表加载失败不影响主流程：不显示筛选器即可
+    console.warn('加载可选公司失败', e)
   }
 }
 
 // ==================== 数据加载 ====================
 const loadData = async () => {
   try {
-    const deptParam = selectedDeptId.value || undefined
+    const deptParam = selectedCompanyId.value || undefined
     const [projects, tasks] = await Promise.all([
       getDashboardProjects(deptParam),
       getDashboardTasks(deptParam)
@@ -641,7 +631,7 @@ watch(searchProjectName, () => {
 const handleResize = () => chartInstances.forEach(c => c.resize())
 
 onMounted(async () => {
-  await loadDeptTree()
+  await loadCompanies()
   await loadData()
   window.addEventListener('resize', handleResize)
 })

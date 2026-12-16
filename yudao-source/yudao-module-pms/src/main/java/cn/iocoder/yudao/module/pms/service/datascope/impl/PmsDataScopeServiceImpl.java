@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.pms.service.datascope.impl;
 
 import cn.iocoder.yudao.framework.security.core.service.SecurityFrameworkService;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.framework.datapermission.core.annotation.DataPermission;
 import cn.iocoder.yudao.module.pms.dal.dataobject.project.PmsProjectDO;
 import cn.iocoder.yudao.module.pms.dal.dataobject.projectmember.PmsProjectMemberDO;
 import cn.iocoder.yudao.module.pms.dal.mysql.project.ProjectMapper;
@@ -19,8 +20,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -67,7 +70,13 @@ public class PmsDataScopeServiceImpl implements PmsDataScopeService {
     // 可见项目
     // ==================================================================
 
+    /**
+     * 关闭框架数据权限拦截：本服务自己计算可见范围（显式过滤），
+     * 内部经 DeptApi 拉 system_dept 全量组树时，不能再被 DeptDataPermissionRule
+     * 按角色数据范围二次拼 WHERE（否则普通用户拉全量部门恒为空，2026-12-16 踩坑）。
+     */
     @Override
+    @DataPermission(enable = false)
     public List<Long> getVisibleProjectIds(Long userId) {
         if (userId == null) {
             return Collections.emptyList();
@@ -110,6 +119,7 @@ public class PmsDataScopeServiceImpl implements PmsDataScopeService {
     // ==================================================================
 
     @Override
+    @DataPermission(enable = false)
     public Long[] getVisibleDeptIds(Long userId) {
         if (userId == null) {
             return new Long[0];
@@ -135,6 +145,7 @@ public class PmsDataScopeServiceImpl implements PmsDataScopeService {
     }
 
     @Override
+    @DataPermission(enable = false)
     public List<DeptRespDTO> getVisibleDeptTree(Long userId) {
         if (userId == null) {
             return Collections.emptyList();
@@ -177,9 +188,77 @@ public class PmsDataScopeServiceImpl implements PmsDataScopeService {
         return securityFrameworkService.hasPermission(GLOBAL_DASHBOARD_PERMISSION);
     }
 
+    @Override
+    @DataPermission(enable = false)
+    public List<DeptRespDTO> getSelectableCompanies(Long userId) {
+        if (userId == null) {
+            return Collections.emptyList();
+        }
+        List<DeptRespDTO> allDepts = loadAllDeptList();
+        if (allDepts == null || allDepts.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Map<Long, DeptRespDTO> deptMap = new LinkedHashMap<>();
+        for (DeptRespDTO dept : allDepts) {
+            deptMap.put(dept.getId(), dept);
+        }
+        // 超管 / 全局权限 → 全部顶级部门（公司）
+        if (hasGlobalDataScope(userId)) {
+            List<DeptRespDTO> roots = new ArrayList<>();
+            for (DeptRespDTO dept : allDepts) {
+                if (dept.getParentId() == null || dept.getParentId() == 0L) {
+                    roots.add(dept);
+                }
+            }
+            return roots;
+        }
+        // 非全局：从"自己所在部门 + 自己负责的部门"沿 parentId 链向上追溯顶级公司（去重）
+        Set<Long> startIds = new LinkedHashSet<>();
+        Long userDeptId = SecurityFrameworkUtils.getLoginUserDeptId();
+        if (userDeptId != null) {
+            startIds.add(userDeptId);
+        }
+        startIds.addAll(collectManagedDeptIds(userId));
+        Set<Long> companyIds = new LinkedHashSet<>();
+        for (Long id : startIds) {
+            Long rootId = resolveRootDeptId(id, deptMap);
+            if (rootId != null) {
+                companyIds.add(rootId);
+            }
+        }
+        List<DeptRespDTO> result = new ArrayList<>();
+        for (Long id : companyIds) {
+            DeptRespDTO dept = deptMap.get(id);
+            if (dept != null) {
+                result.add(dept);
+            }
+        }
+        return result;
+    }
+
     // ==================================================================
     // 私有方法
     // ==================================================================
+
+    /**
+     * 沿 parentId 链向上找顶级部门（parentId 为空或 0 即"公司"），带回环保护。
+     *
+     * @param deptId  起始部门ID
+     * @param deptMap 全量部门 Map（id → dept）
+     * @return 顶级部门ID；起始部门不存在（已删除/脏数据）时返回 null
+     */
+    private Long resolveRootDeptId(Long deptId, Map<Long, DeptRespDTO> deptMap) {
+        Long current = deptId;
+        int guard = 0;
+        while (current != null && deptMap.containsKey(current) && guard++ < DEPT_TREE_GUARD) {
+            DeptRespDTO dept = deptMap.get(current);
+            if (dept.getParentId() == null || dept.getParentId() == 0L) {
+                return current;
+            }
+            current = dept.getParentId();
+        }
+        return null;
+    }
 
     /**
      * 取当前用户作为负责人的所有部门ID（不含下级，下级单独递归取）。
@@ -242,34 +321,17 @@ public class PmsDataScopeServiceImpl implements PmsDataScopeService {
     }
 
     /**
-     * 拉取系统所有部门列表（用于组树 / 找负责人）。
-     * 这里没有全量接口，使用空 IDs 列表 + 各级子部门递归拉取的兜底方式。
+     * 拉取系统所有部门列表（用于组树 / 找负责人 / 公司追溯）。
      *
-     * <p>实际 yudao 后台部门通常会有几百个以内，分批拉取后内存合并即可。
-     * 若部署规模较大，可改为 SQL 直查 system_dept 表，避免 RPC 风暴。
+     * <p>2026-12-16 修复存量 bug：原实现从根部门 id=1 开始 BFS，但本系统租户下
+     * 不存在 id=1 的部门（顶级公司均为 parent_id=0），导致恒返回空列表——
+     * 部门树筛选器从未显示、部门负责人识别失效。
+     * 现改为 {@link DeptApi#getChildDeptList(Long)} 传 parentId=0：
+     * {@code getChildDeptList(0L)} 递归返回全量部门（顶级部门即第一层）。
      */
     private List<DeptRespDTO> loadAllDeptList() {
-        // 先取根部门（id=1）的子部门，再递归取下级
-        List<DeptRespDTO> result = new ArrayList<>();
-        Set<Long> visited = new HashSet<>();
-        Deque<Long> queue = new ArrayDeque<>();
-        queue.add(1L); // yudao 根部门固定为 1
-        int guard = 0;
-        while (!queue.isEmpty() && guard++ < DEPT_TREE_GUARD) {
-            Long current = queue.poll();
-            if (!visited.add(current)) {
-                continue;
-            }
-            List<DeptRespDTO> children = deptApi.getChildDeptList(current);
-            if (children == null || children.isEmpty()) {
-                continue;
-            }
-            for (DeptRespDTO child : children) {
-                result.add(child);
-                queue.add(child.getId());
-            }
-        }
-        return result;
+        List<DeptRespDTO> all = deptApi.getChildDeptList(0L);
+        return all == null ? Collections.emptyList() : all;
     }
 
 }

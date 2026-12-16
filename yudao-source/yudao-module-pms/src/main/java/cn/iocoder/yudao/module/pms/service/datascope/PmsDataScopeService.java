@@ -71,6 +71,21 @@ public interface PmsDataScopeService {
     List<DeptRespDTO> getVisibleDeptTree(Long userId);
 
     /**
+     * BI 看板公司下拉：当前用户可选的公司（顶级部门）列表。
+     *
+     * <p>规则（2026-12-16 BI 看板改造：表头公司下拉，普通用户只能选择自己的公司）：
+     * <ul>
+     *   <li>超管 / 全局权限角色 → 全部顶级部门（公司）</li>
+     *   <li>部门负责人 → 自己负责的部门向上追溯到的顶级公司（去重）</li>
+     *   <li>普通用户 → 自己所在部门向上追溯到的顶级公司（通常 1 个，无法选择其他公司）</li>
+     * </ul>
+     *
+     * @param userId 系统用户ID
+     * @return 可选公司（顶级部门）列表
+     */
+    List<DeptRespDTO> getSelectableCompanies(Long userId);
+
+    /**
      * 判断当前用户是否拥有"全局数据权限"。
      * 即：超管 或 拥有 pms:dashboard:all 菜单权限的角色。
      *

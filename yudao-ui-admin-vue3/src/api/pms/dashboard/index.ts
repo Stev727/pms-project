@@ -31,6 +31,14 @@ export const getVisibleDeptTree = (): Promise<PmsDeptVO[]> => {
 }
 
 /**
+ * BI 看板公司下拉：当前用户可选的公司（顶级部门）列表（2026-12-16）。
+ * 超管/全局权限=全部公司；普通用户=仅自己所在公司（通常 1 个，无法选择其他公司）。
+ */
+export const getSelectableCompanies = (): Promise<PmsDeptVO[]> => {
+  return request.get({ url: '/pms/dashboard/companies' })
+}
+
+/**
  * 获取 BI 看板可见项目列表。
  * @param deptId 可选，部门筛选（含下级部门）
  */

@@ -96,6 +96,19 @@ public class DashboardController {
     }
 
     /**
+     * BI 看板公司下拉：当前用户可选的公司（顶级部门）列表（2026-12-16）。
+     *
+     * <p>超管/全局权限 → 全部公司；普通用户 → 仅自己所在公司（通常 1 个，无法选择其他公司）。
+     */
+    @GetMapping("/companies")
+    @Operation(summary = "获取 BI 看板可选公司列表（公司下拉）")
+    @PreAuthorize("@ss.hasPermission('pms:dashboard:query')")
+    public CommonResult<List<DeptRespDTO>> getSelectableCompanies() {
+        Long userId = cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils.getLoginUserId();
+        return success(pmsDataScopeService.getSelectableCompanies(userId));
+    }
+
+    /**
      * 获取按数据范围过滤后的项目列表。
      *
      * @param deptId 可选，部门筛选。传值后只返回该部门及其下级部门的项目；
