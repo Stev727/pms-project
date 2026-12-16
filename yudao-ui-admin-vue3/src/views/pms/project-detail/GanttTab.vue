@@ -343,8 +343,10 @@ const renderGantt = () => {
       configGantt()
     }
     // 应用当前刻度档（周/月/季/年）
+    // 注意：dhtmlx v9 的 zoom API 是 setLevel(name)，v6 旧 API setScale 在 v9 不存在
+    // （2026-12-17 生产空白根因：setScale 抛 TypeError 被 catch 吞掉 → parse 永不执行 → 只剩刻度头）
     if (gantt.ext && gantt.ext.zoom) {
-      gantt.ext.zoom.setScale(scale.value)
+      gantt.ext.zoom.setLevel(scale.value)
     }
 
     const ganttData = buildGanttData()
@@ -439,7 +441,10 @@ const renderGantt = () => {
       }
     })
   } catch (err) {
+    // 2026-12-17 教训：此前异常被静默吞掉导致生产甘特整块空白（setScale API 误用），
+    // 现在必须给出用户可见提示，避免同类问题再次静默上线
     console.error('[Gantt] renderGantt ERROR:', err)
+    ElMessage.error('甘特图渲染失败：' + (err instanceof Error ? err.message : String(err)))
   }
 }
 
@@ -448,9 +453,9 @@ const changeViewMode = () => {
 }
 
 const changeScale = () => {
-  // 四档刻度切换（周/月/季/年，dhtmlx zoom 驱动）
+  // 四档刻度切换（周/月/季/年，dhtmlx zoom 驱动；v9 API 为 setLevel）
   if (ganttInitialized && gantt.ext && gantt.ext.zoom) {
-    gantt.ext.zoom.setScale(scale.value)
+    gantt.ext.zoom.setLevel(scale.value)
   }
 }
 

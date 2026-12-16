@@ -368,31 +368,39 @@ const buildGanttData = () => {
 const renderGantt = () => {
   if (!ganttRef.value) return
   if (!selectedProjectId.value) return  // 未选择项目时不渲染，避免在隐藏元素上初始化
-  if (!ganttReady) {
-    configGantt()
-    gantt.init(ganttRef.value)
-    initZoomLevels()
-    ganttReady = true
-  } else {
-    gantt.clearAll()
-    gantt.config.markers = showToday.value ? [{
-      start_date: new Date(), css: 'today-marker', text: '今日'
-    }] : []
-    gantt.render()
+  try {
+    if (!ganttReady) {
+      configGantt()
+      gantt.init(ganttRef.value)
+      initZoomLevels()
+      ganttReady = true
+    } else {
+      gantt.clearAll()
+      gantt.config.markers = showToday.value ? [{
+        start_date: new Date(), css: 'today-marker', text: '今日'
+      }] : []
+      gantt.render()
+    }
+    // 注意：dhtmlx v9 的 zoom API 是 setLevel(name)，v6 旧 API setScale 在 v9 不存在
+    // （2026-12-17 生产空白根因：setScale 抛 TypeError → parse 永不执行 → 只剩刻度头）
+    if (gantt.ext && gantt.ext.zoom) {
+      gantt.ext.zoom.setLevel(scale.value)
+    }
+    gantt.parse(buildGanttData())
+  } catch (err) {
+    // 2026-12-17 教训：异常必须给出用户可见提示，避免静默空白再次上线
+    console.error('[Gantt] renderGantt ERROR:', err)
+    ElMessage.error('甘特图渲染失败：' + (err instanceof Error ? err.message : String(err)))
   }
-  if (gantt.ext && gantt.ext.zoom) {
-    gantt.ext.zoom.setScale(scale.value)
-  }
-  gantt.parse(buildGanttData())
 }
 
 // 保存 renderGantt 引用用于拖拽失败回滚
 renderGanttFn = renderGantt
 
 const changeScale = () => {
-  // 四档刻度切换（周/月/季/年，dhtmlx zoom 驱动）
+  // 四档刻度切换（周/月/季/年，dhtmlx zoom 驱动；v9 API 为 setLevel）
   if (ganttReady && gantt.ext && gantt.ext.zoom) {
-    gantt.ext.zoom.setScale(scale.value)
+    gantt.ext.zoom.setLevel(scale.value)
   }
 }
 

@@ -223,13 +223,35 @@ const projectStatusCards = computed(() => {
 })
 
 // ==================== 模块②：项目进度排行（降序） ====================
+// 2026-12-17 修复「BI进度与项目列表不一致」：
+// /pms/dashboard/projects 返回的 progress 是库里的过期值（DashboardController 直查 Mapper 不复算），
+// 而项目列表页后端 fillProjectProgress 实时复算（progress = 严格 completed 任务数 × 100 / 全部任务数）。
+// 这里按同口径从前端任务数据复算，保证 BI 与项目列表所见一致；
+// 项目无任务时回退字段值（与项目列表 fillProjectProgress 早退行为一致）。
 const progressRankData = computed(() => {
+  const tasksByProject = new Map<string, any[]>()
+  scopedTasks.value.forEach(t => {
+    const pid = String(t.projectId)
+    if (!tasksByProject.has(pid)) tasksByProject.set(pid, [])
+    tasksByProject.get(pid)!.push(t)
+  })
   return scopedProjects.value
-    .map(p => ({
-      name: p.projectName || '-',
-      progress: Math.max(0, Math.min(100, Math.round(p.progress || 0))),
-      cat: projectCat(p)
-    }))
+    .map(p => {
+      const ptasks = tasksByProject.get(String(p.projectId)) || []
+      let progress: number
+      if (ptasks.length > 0) {
+        const completed = ptasks.filter(t => t.completeStatus === 'completed').length
+        // Math.floor 与后端 (int)(completed * 100 / total) 的截断除法一致
+        progress = Math.floor(completed * 100 / ptasks.length)
+      } else {
+        progress = p.progress || 0
+      }
+      return {
+        name: p.projectName || '-',
+        progress: Math.max(0, Math.min(100, progress)),
+        cat: projectCat(p)
+      }
+    })
     .sort((a, b) => b.progress - a.progress)
 })
 
@@ -240,16 +262,21 @@ const progressChartHeight = computed(() => {
 })
 
 // ==================== 模块③：延期任务排行榜（按负责人） ====================
+// 2026-12-17 修复：生产 159 个延期任务中 51 个无 mainOwnerId 被静默排除，
+// 排行榜总数与任务列表所见对不上 → 无负责人的延期任务归入「未分配」桶
 const delayByOwner = computed(() => {
   const counter = new Map<string, number>()
   scopedTasks.value.forEach(t => {
-    if (calcDelayDays(t.planEndDate, t.completeStatus) > 0 && t.mainOwnerId) {
-      const key = String(t.mainOwnerId)
+    if (calcDelayDays(t.planEndDate, t.completeStatus) > 0) {
+      const key = t.mainOwnerId ? String(t.mainOwnerId) : '__unassigned__'
       counter.set(key, (counter.get(key) || 0) + 1)
     }
   })
   return Array.from(counter.entries())
-    .map(([ownerId, count]) => ({ name: getUserName(Number(ownerId)), count }))
+    .map(([ownerId, count]) => ({
+      name: ownerId === '__unassigned__' ? '未分配' : getUserName(Number(ownerId)),
+      count
+    }))
     .sort((a, b) => b.count - a.count)
 })
 
