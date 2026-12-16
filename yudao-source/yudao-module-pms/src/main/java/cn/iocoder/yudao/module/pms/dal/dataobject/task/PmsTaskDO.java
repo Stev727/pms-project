@@ -94,6 +94,11 @@ public class PmsTaskDO extends TenantBaseDO {
     private LocalDate planEndDate;
 
     /**
+     * 前置依赖任务ID列表（逗号分隔，同项目内，FS 结束-开始型；甘特图连线+开始填报弱提醒，2026-12-16 甘特优化）
+     */
+    private String predecessorIds;
+
+    /**
      * 延迟日期
      */
     private LocalDate delayDate;

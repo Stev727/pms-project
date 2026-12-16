@@ -15,11 +15,12 @@
           </el-button-group>
           <el-divider direction="vertical" />
           <el-radio-group v-model="scale" size="small" @change="changeScale">
-            <el-radio-button label="day">日</el-radio-button>
             <el-radio-button label="week">周</el-radio-button>
             <el-radio-button label="month">月</el-radio-button>
             <el-radio-button label="quarter">季</el-radio-button>
+            <el-radio-button label="year">年</el-radio-button>
           </el-radio-group>
+          <el-button size="small" @click="goToday">今天</el-button>
           <el-divider direction="vertical" />
           <el-checkbox v-model="showCritical" @change="renderGantt">关键路径</el-checkbox>
           <el-checkbox v-model="showToday" @change="renderGantt">今日线</el-checkbox>
@@ -35,12 +36,13 @@
 
       <!-- 图例 -->
       <div class="gantt-legend">
-        <span class="legend-item"><span class="legend-color" style="background: #2468F2"></span>正常任务</span>
         <span class="legend-item"><span class="legend-color" style="background: #00B42A"></span>已完成</span>
-        <span class="legend-item"><span class="legend-color" style="background: #F53F3F; border: 2px solid #F53F3F"></span>延期</span>
+        <span class="legend-item"><span class="legend-color" style="background: #FF9A2E"></span>进行中</span>
+        <span class="legend-item"><span class="legend-color" style="background: #86909C"></span>未开始</span>
+        <span class="legend-item"><span class="legend-color" style="background: #F53F3F; border: 2px solid #F53F3F"></span>延期/驳回</span>
         <span class="legend-item"><span class="legend-color" style="background: #86909C; transform: rotate(45deg)"></span>里程碑</span>
-        <span class="legend-item"><span class="legend-color" style="background: #F53F3F; opacity: 0.3; border: 2px solid #F53F3F"></span>关键路径</span>
-        <span class="legend-item"><span class="legend-line"></span>依赖关系</span>
+        <span class="legend-item"><span class="legend-color" style="background: #fff; border: 2px solid #F53F3F; opacity: 0.6"></span>关键路径</span>
+        <span class="legend-item"><span class="legend-line"></span>前置依赖（FS）</span>
       </div>
     </ContentWrap>
   </div>
@@ -70,6 +72,9 @@ const showLinks = ref(true)
 let ganttReady = false
 // 引用 renderGantt 用于拖拽失败回滚
 let renderGanttFn: (() => void) | null = null
+// 连线事件 id（拖拽画线 = 配置前置依赖，持久化用）
+let linkAddEventId: any = null
+let linkDeleteEventId: any = null
 
 // 当前项目的任务数量
 const ganttTaskCount = computed(() => {
@@ -107,13 +112,23 @@ const configGantt = () => {
     { name: 'duration', label: '工期', align: 'center', width: 60, template: (o: any) => o.duration ? o.duration + '天' : '-' }
   ]
 
+  // 任务条四色语义（2026-12-16 定稿）：绿=已完成 黄=进行中 灰=未开始 红=延期/驳回；关键路径附加描边
   gantt.templates.task_class = (_s: any, _e: any, task: any) => {
     if (task.type === 'project') return 'gantt-project'
     if (task.milestone) return 'gantt-milestone'
-    if (showCritical.value && task.critical) return 'gantt-critical'
-    if (task.delayed) return 'gantt-delayed'
-    if (task.progress >= 1 || task.status === 'completed') return 'gantt-completed'
-    return 'gantt-normal'
+    let cls = ''
+    const st = task.status
+    if (task.progress >= 1 || st === 'completed' || st === 'completion_pending_review') {
+      cls = 'gantt-completed'
+    } else if (task.delayed || st === 'delayed' || st === 'rejected') {
+      cls = 'gantt-delayed'
+    } else if (st === 'in_progress' || st === 'pending_accept') {
+      cls = 'gantt-inprogress'
+    } else {
+      cls = 'gantt-pending'
+    }
+    if (showCritical.value && task.critical) cls += ' gantt-critical-mark'
+    return cls
   }
 
   gantt.templates.task_text = (_s: any, _e: any, task: any) => {
@@ -124,7 +139,7 @@ const configGantt = () => {
 
   gantt.templates.date_grid = (date: any) => gantt.date.date_to_str('%Y-%m-%d')(date)
 
-  setScaleConfig(scale.value)
+  // 时间轴刻度统一由 ext.zoom 驱动（configGantt 内不直接设置 scales，避免双机制打架）
 
   // 今日标线
   gantt.config.markers = showToday.value ? [{
@@ -158,37 +173,121 @@ const configGantt = () => {
     if (task.type === 'project') return
     ElMessage.info(`任务「${task.text}」— 请前往任务管理页面编辑详情`)
   })
+
+  // 拖拽连线（2026-12-16）：拖拽画线 = 配置 FS 前置依赖，持久化到 predecessorIds
+  if (linkAddEventId) gantt.detachEvent(linkAddEventId)
+  linkAddEventId = gantt.attachEvent('onAfterLinkAdd', async (id: any, link: any) => {
+    if (String(link.type) !== '0') {
+      gantt.deleteLink(id)
+      ElMessage.warning('仅支持「完成-开始(FS)」类型依赖')
+      return
+    }
+    const pid = String(link.source)
+    const tid = String(link.target)
+    if (pid === tid || !pid || !tid) {
+      gantt.deleteLink(id)
+      return
+    }
+    const taskVO: any = allTasks.value.find((t: any) => String(t.taskId) === tid)
+    if (!taskVO) {
+      gantt.deleteLink(id)
+      return
+    }
+    const existing = String((taskVO as any).predecessorIds || '')
+      .split(',').map((s: string) => s.trim()).filter(Boolean)
+    if (existing.includes(pid)) {
+      ElMessage.info('该前置依赖已存在')
+      return
+    }
+    existing.push(pid)
+    try {
+      await updateTask({ taskId: tid, predecessorIds: existing.join(',') } as any)
+      ;(taskVO as any).predecessorIds = existing.join(',')
+      ElMessage.success('前置依赖已保存')
+    } catch (err: any) {
+      gantt.deleteLink(id)
+      ElMessage.error(err?.msg || '前置依赖保存失败（可能构成循环依赖）')
+    }
+  })
+
+  // 删除连线：同步移除 predecessorIds 中对应前置任务
+  if (linkDeleteEventId) gantt.detachEvent(linkDeleteEventId)
+  linkDeleteEventId = gantt.attachEvent('onAfterLinkDelete', async (_id: any, link: any) => {
+    const pid = String(link.source)
+    const tid = String(link.target)
+    const taskVO: any = allTasks.value.find((t: any) => String(t.taskId) === tid)
+    if (!taskVO || !(taskVO as any).predecessorIds) return
+    const existing = String((taskVO as any).predecessorIds)
+      .split(',').map((s: string) => s.trim()).filter(Boolean)
+    const next = existing.filter((x: string) => x !== pid)
+    if (next.length === existing.length) return
+    try {
+      await updateTask({ taskId: tid, predecessorIds: next.join(',') } as any)
+      ;(taskVO as any).predecessorIds = next.join(',')
+      ElMessage.success('前置依赖已移除')
+    } catch (err: any) {
+      console.error('移除前置依赖失败', err)
+      ElMessage.error('移除前置依赖失败')
+      if (renderGanttFn) renderGanttFn()
+    }
+  })
 }
 
-const setScaleConfig = (s: string) => {
-  switch (s) {
-    case 'day':
-      gantt.config.scale_unit = 'day'
-      gantt.config.step = 1
-      gantt.config.date_scale = '%Y-%m-%d'
-      gantt.config.subscales = [{ unit: 'hour', step: 4, date: '%H' }]
-      break
-    case 'week':
-      gantt.config.scale_unit = 'week'
-      gantt.config.step = 1
-      gantt.config.date_scale = '%Y年 %W周'
-      gantt.config.subscales = [{ unit: 'day', step: 1, date: '%m-%d' }]
-      break
-    case 'month':
-      gantt.config.scale_unit = 'month'
-      gantt.config.step = 1
-      gantt.config.date_scale = '%Y年%m月'
-      gantt.config.subscales = [{ unit: 'day', step: 1, date: '%d' }]
-      break
-    case 'quarter':
-      gantt.config.scale_unit = 'month'
-      gantt.config.step = 3
-      gantt.config.date_scale = (date: any) => {
-        return date.getFullYear() + ' Q' + (Math.floor(date.getMonth() / 3) + 1)
+// 时间轴四档刻度（2026-12-16 甘特优化：周/月/季/年，dhtmlx zoom 统一驱动，修复原刻度重叠）
+const initZoomLevels = () => {
+  if (!gantt.ext || !gantt.ext.zoom) return
+  gantt.ext.zoom.init({
+    levels: [
+      {
+        name: 'week',
+        scale_height: 56,
+        min_column_width: 28,
+        scales: [
+          {
+            unit: 'week', step: 1,
+            format: (d: any) => {
+              const end = new Date(d)
+              end.setDate(end.getDate() + 6)
+              const f = (x: any) => `${x.getMonth() + 1}/${x.getDate()}`
+              return `${f(d)} - ${f(end)}`
+            }
+          },
+          { unit: 'day', step: 1, format: '%m-%d' }
+        ]
+      },
+      {
+        name: 'month',
+        scale_height: 56,
+        min_column_width: 24,
+        scales: [
+          { unit: 'month', step: 1, format: '%Y年%m月' },
+          { unit: 'day', step: 1, format: '%d' }
+        ]
+      },
+      {
+        name: 'quarter',
+        scale_height: 56,
+        min_column_width: 36,
+        scales: [
+          { unit: 'quarter', step: 1, format: (d: any) => d.getFullYear() + '年 Q' + (Math.floor(d.getMonth() / 3) + 1) },
+          { unit: 'month', step: 1, format: '%m月' }
+        ]
+      },
+      {
+        name: 'year',
+        scale_height: 56,
+        min_column_width: 32,
+        scales: [
+          { unit: 'year', step: 1, format: '%Y年' },
+          { unit: 'month', step: 1, format: '%m月' }
+        ]
       }
-      gantt.config.subscales = [{ unit: 'month', step: 1, date: '%m月' }]
-      break
-  }
+    ]
+  })
+}
+
+const goToday = () => {
+  gantt.showDate(new Date())
 }
 
 const buildGanttData = () => {
@@ -244,16 +343,21 @@ const buildGanttData = () => {
     })
   }
 
-  // 依赖关系
+  // 依赖关系（2026-12-16：前置依赖 predecessorIds 优先 FS 连线；parentTaskId 父子关系不画依赖线）
   if (showLinks.value) {
+    const taskIds = new Set(projectTasks.map(t => String(t.taskId)))
     for (const task of projectTasks) {
-      if (task.parentTaskId) {
-        links.push({
-          id: 'link_' + links.length,
-          source: String(task.parentTaskId),
-          target: String(task.taskId),
-          type: '0'
-        })
+      if ((task as any).predecessorIds) {
+        for (const pid of String((task as any).predecessorIds).split(',').map(s => s.trim()).filter(Boolean)) {
+          if (taskIds.has(pid) && pid !== String(task.taskId)) {
+            links.push({
+              id: `pred_${task.taskId}_${pid}`,
+              source: pid,
+              target: String(task.taskId),
+              type: '0'
+            })
+          }
+        }
       }
     }
   }
@@ -267,14 +371,17 @@ const renderGantt = () => {
   if (!ganttReady) {
     configGantt()
     gantt.init(ganttRef.value)
+    initZoomLevels()
     ganttReady = true
   } else {
     gantt.clearAll()
-    setScaleConfig(scale.value)
     gantt.config.markers = showToday.value ? [{
       start_date: new Date(), css: 'today-marker', text: '今日'
     }] : []
     gantt.render()
+  }
+  if (gantt.ext && gantt.ext.zoom) {
+    gantt.ext.zoom.setScale(scale.value)
   }
   gantt.parse(buildGanttData())
 }
@@ -283,8 +390,10 @@ const renderGantt = () => {
 renderGanttFn = renderGantt
 
 const changeScale = () => {
-  setScaleConfig(scale.value)
-  gantt.render()
+  // 四档刻度切换（周/月/季/年，dhtmlx zoom 驱动）
+  if (ganttReady && gantt.ext && gantt.ext.zoom) {
+    gantt.ext.zoom.setScale(scale.value)
+  }
 }
 
 const expandAll = () => {
@@ -356,14 +465,23 @@ onUnmounted(() => {
 <style>
 @import 'dhtmlx-gantt/codebase/dhtmlxgantt.css';
 
-.gantt_task_line.gantt-project { background: transparent !important; border: none !important; }
+/* 任务条样式（2026-12-16 四色定稿）：绿=已完成 黄=进行中 灰=未开始 红=延期/驳回 */
+.gantt_task_line.gantt-project { background: transparent !important; border: none !important; box-shadow: none !important; }
 .gantt_task_line.gantt-project .gantt_task_progress { display: none; }
-.gantt_task_line.gantt-normal { background: #2468F2 !important; border: 1px solid #1A56DB !important; border-radius: 3px; }
-.gantt_task_line.gantt-normal .gantt_task_progress { background: #1A56DB !important; }
+.gantt_task_line.gantt-project .gantt_task_content { font-weight: 600; color: #1D2129; }
 .gantt_task_line.gantt-completed { background: #00B42A !important; border: 1px solid #009A29 !important; border-radius: 3px; }
+.gantt_task_line.gantt-completed .gantt_task_progress { background: #009A29 !important; }
+.gantt_task_line.gantt-inprogress { background: #FF9A2E !important; border: 1px solid #E87A1F !important; border-radius: 3px; }
+.gantt_task_line.gantt-inprogress .gantt_task_progress { background: #E87A1F !important; }
+.gantt_task_line.gantt-pending { background: #86909C !important; border: 1px solid #6B7787 !important; border-radius: 3px; }
+.gantt_task_line.gantt-pending .gantt_task_progress { background: #6B7787 !important; }
 .gantt_task_line.gantt-delayed { background: #F53F3F !important; border: 2px solid #CB2634 !important; border-radius: 3px; }
-.gantt_task_line.gantt-critical { background: #2468F2 !important; border: 2px solid #F53F3F !important; border-radius: 3px; box-shadow: 0 0 4px rgba(245,63,63,0.3); }
-.gantt_task_line.gantt-milestone .gantt_task_content { background: #86909C !important; transform: rotate(45deg); width: 12px !important; height: 12px !important; margin: 5px auto 0; }
+.gantt_task_line.gantt-delayed .gantt_task_progress { background: #CB2634 !important; }
+.gantt_task_line.gantt-critical-mark { box-shadow: 0 0 0 2px #F53F3F !important; }
+.gantt_task_line.gantt-milestone .gantt_task_content { background: #86909C !important; transform: rotate(45deg); width: 12px !important; height: 12px !important; border-radius: 0; margin: 5px auto 0; }
+/* 依赖连线颜色 */
+.gantt_line { background: #4E5969; }
+.gantt_link_arrow { background-color: #4E5969; border-color: #4E5969; }
 .today-marker { background-color: #F53F3F; width: 2px !important; }
 .today-marker::before { content: '今日'; position: absolute; top: -20px; left: -12px; font-size: 11px; color: #F53F3F; font-weight: 600; }
 .gantt_grid_scale, .gantt_task_scale { background: #F2F3F5 !important; font-size: 12px; }

@@ -94,6 +94,23 @@
                 <el-form-item label="计划结束">
                   <el-date-picker v-model="editForm.planEndDate" type="date" value-format="YYYY-MM-DD" placeholder="选择日期" class="w-full" :disabled-date="disabledTaskEndDate" />
                 </el-form-item>
+                <el-form-item label="前置任务">
+                  <el-select
+                    v-model="editForm.predecessorIds"
+                    multiple
+                    filterable
+                    clearable
+                    class="w-full"
+                    placeholder="选择前置任务（FS：前置完成后本任务才能开始，甘特图连线显示）"
+                  >
+                    <el-option
+                      v-for="t in siblingTasks"
+                      :key="t.taskId"
+                      :label="t.taskName"
+                      :value="String(t.taskId)"
+                    />
+                  </el-select>
+                </el-form-item>
                 <el-form-item label="任务类型">
                   <el-select filterable v-model="editForm.taskType" class="w-full">
                     <el-option v-for="opt in taskTypeOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
@@ -157,6 +174,12 @@
                     延期{{ delayDays }}天
                   </el-tag>
                 </span>
+              </el-descriptions-item>
+              <el-descriptions-item label="前置任务">
+                <span v-if="(task as any)?.predecessorIds" style="color: #4E5969">
+                  {{ getPredecessorNames() }}
+                </span>
+                <span v-else style="color: #C9CDD4">无</span>
               </el-descriptions-item>
               <el-descriptions-item label="实际完成">{{ formatDate(task?.actualCompleteDate) }}</el-descriptions-item>
               <el-descriptions-item label="工期">{{ task?.cycle || '-' }}天</el-descriptions-item>
@@ -405,7 +428,7 @@
 </template>
 
 <script setup lang="ts">
-import { TaskVO, updateTask, getTask, simulateDingtalkConfirm as simulateDingtalkConfirmApi, acceptTask as acceptTaskApi, submitTaskCompletion, submitReview, approveReview, rejectReview, getSubTaskList, deleteTask } from '@/api/pms/task'
+import { TaskVO, updateTask, getTask, getTaskList, simulateDingtalkConfirm as simulateDingtalkConfirmApi, acceptTask as acceptTaskApi, submitTaskCompletion, submitReview, approveReview, rejectReview, getSubTaskList, deleteTask } from '@/api/pms/task'
 import { getProjectMemberList } from '@/api/pms/member'
 import { getDocumentList, createDocument } from '@/api/pms/document'
 import { getChangeRecordList } from '@/api/pms/change'
@@ -533,6 +556,37 @@ const isEditMode = ref(false)
 const savingEdit = ref(false)
 const editForm = reactive<any>({})
 
+// 前置依赖（2026-12-16 甘特优化）：同项目任务选项（编辑多选用），排除自身与子任务（防直接环路）
+const siblingTasks = ref<TaskVO[]>([])
+const loadSiblingTasks = async () => {
+  const pid = (task.value as any)?.projectId
+  if (!pid) {
+    siblingTasks.value = []
+    return
+  }
+  try {
+    const list = await getTaskList({ projectId: pid }) as any
+    siblingTasks.value = (Array.isArray(list) ? list : (list?.list || [])).filter(
+      (t: TaskVO) => String(t.taskId) !== String((task.value as any)?.taskId)
+    )
+  } catch {
+    siblingTasks.value = []
+  }
+}
+// 前置任务 ID 串 → 名称展示（详情查看模式）
+const getPredecessorNames = () => {
+  const raw = (task.value as any)?.predecessorIds
+  if (!raw) return '—'
+  const ids = String(raw).split(',').map(s => s.trim()).filter(Boolean)
+  const names = ids.map(id => {
+    const t = siblingTasks.value.find(x => String(x.taskId) === id)
+    if (t) return t.taskName
+    // 选项未加载（查看模式未拉列表）时兜底拉一次
+    return null
+  })
+  return names.filter(Boolean).join('、') || `（${ids.length} 个前置任务）`
+}
+
 watch(
   () => [editForm.planStartDate, editForm.planEndDate],
   ([start, end]) => {
@@ -614,6 +668,8 @@ const open = async (taskData: TaskVO) => {
   await loadOutputList()
   await loadChangeList()
   await loadSubTasks()
+  // 前置依赖：拉同项目任务列表（编辑选项 + 查看模式名称展示）
+  await loadSiblingTasks()
 }
 
 const loadProgressList = async () => {
@@ -703,6 +759,12 @@ const enterEditMode = () => {
   if (editForm.mainOwnerId != null) {
     editForm.mainOwnerId = String(editForm.mainOwnerId)
   }
+  // predecessorIds: string → array 适配多选（前置依赖）
+  if (typeof editForm.predecessorIds === 'string' && editForm.predecessorIds) {
+    editForm.predecessorIds = editForm.predecessorIds.split(',').map((s: string) => s.trim()).filter(Boolean)
+  } else if (!Array.isArray(editForm.predecessorIds)) {
+    editForm.predecessorIds = []
+  }
   isEditMode.value = true
 }
 
@@ -729,6 +791,12 @@ const saveEdit = async () => {
     if (Array.isArray(submitData.helperIds)) {
       submitData.helperIds = submitData.helperIds.length > 0
         ? submitData.helperIds.join(',')
+        : null
+    }
+    // predecessorIds: array → string 适配后端（前置依赖 FS）
+    if (Array.isArray(submitData.predecessorIds)) {
+      submitData.predecessorIds = submitData.predecessorIds.length > 0
+        ? submitData.predecessorIds.join(',')
         : null
     }
     await updateTask(submitData)

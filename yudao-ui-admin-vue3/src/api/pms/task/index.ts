@@ -38,6 +38,7 @@ export interface TaskVO {
   priority?: string
   planStartDate?: string
   planEndDate?: string
+  predecessorIds?: string | string[] | null // 前置依赖任务ID（逗号分隔字符串；编辑表单内为数组，提交时转字符串；FS 型，甘特图连线）
   firstDelayedPlanEndDate?: string  // 一次延迟计划结束日期
   secondDelayedPlanEndDate?: string // 二次延迟计划结束日期
   actualCompleteDate?: string

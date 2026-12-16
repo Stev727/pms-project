@@ -511,6 +511,8 @@ public class TaskServiceImpl implements TaskService {
     @Transactional(rollbackFor = Exception.class)
     public void updateTask(PmsTaskDO entity) {
         normalizeSchedule(entity);
+        // 甘特优化 2026-12-16：前置依赖校验（禁止自依赖 + 循环依赖链 A→B→A）
+        validatePredecessorChain(entity);
         if ("completed".equals(entity.getCompleteStatus())) {
             entity.setProgress(100);
         }
@@ -2831,6 +2833,62 @@ public class TaskServiceImpl implements TaskService {
             throw new ServiceException(ErrorCodeConstants.TASK_NOT_EXISTS);
         }
         return task;
+    }
+
+    /**
+     * 前置依赖校验（甘特优化 2026-12-16）：
+     * ① 禁止把自身列为前置任务；② 沿前置链向上遍历，发现循环（A→B→…→A）抛错阻断保存。
+     */
+    private void validatePredecessorChain(PmsTaskDO entity) {
+        String pred = entity.getPredecessorIds();
+        if (pred == null || pred.trim().isEmpty()) {
+            return;
+        }
+        String selfId = String.valueOf(entity.getTaskId());
+        List<Long> direct = new ArrayList<>();
+        for (String s : pred.split(",")) {
+            String id = s.trim();
+            if (id.isEmpty()) {
+                continue;
+            }
+            if (id.equals(selfId)) {
+                throw new ServiceException(500, "前置任务不能是任务自身");
+            }
+            try {
+                direct.add(Long.parseLong(id));
+            } catch (NumberFormatException e) {
+                throw new ServiceException(500, "前置任务配置包含无效的任务ID：" + id);
+            }
+        }
+        // BFS 沿前置链向上走，检测循环依赖；深度上限防脏数据死循环
+        Set<Long> visited = new java.util.HashSet<>(direct);
+        Deque<Long> queue = new ArrayDeque<>(direct);
+        int depthGuard = 0;
+        while (!queue.isEmpty() && depthGuard++ < 1000) {
+            Long cur = queue.poll();
+            PmsTaskDO t = taskMapper.selectById(cur);
+            if (t == null || t.getPredecessorIds() == null || t.getPredecessorIds().trim().isEmpty()) {
+                continue;
+            }
+            for (String s : t.getPredecessorIds().split(",")) {
+                String up = s.trim();
+                if (up.isEmpty()) {
+                    continue;
+                }
+                if (up.equals(selfId)) {
+                    throw new ServiceException(500, "前置依赖存在循环链（该任务已在所选任务的前置链上），请调整前置任务配置");
+                }
+                Long upId;
+                try {
+                    upId = Long.parseLong(up);
+                } catch (NumberFormatException e) {
+                    continue; // 历史脏数据里的非法 ID 直接跳过
+                }
+                if (visited.add(upId)) {
+                    queue.add(upId);
+                }
+            }
+        }
     }
 
     private void normalizeSchedule(PmsTaskDO task) {
