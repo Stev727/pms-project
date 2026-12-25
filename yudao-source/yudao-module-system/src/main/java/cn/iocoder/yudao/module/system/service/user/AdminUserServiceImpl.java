@@ -222,8 +222,14 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     @Override
     public void updateUserPassword(Long id, UserProfileUpdatePasswordReqVO reqVO) {
-        // 校验旧密码密码
-        validateOldPassword(id, reqVO.getOldPassword());
+        // 校验旧密码：已有密码的用户必须校验；钉钉免登等未设密码的用户允许首次自助设置新密码
+        AdminUserDO user = userMapper.selectById(id);
+        if (user == null) {
+            throw exception(USER_NOT_EXISTS);
+        }
+        if (StrUtil.isNotBlank(user.getPassword())) {
+            validateOldPassword(id, reqVO.getOldPassword());
+        }
         // 执行更新
         AdminUserDO updateObj = new AdminUserDO().setId(id);
         updateObj.setPassword(encodePassword(reqVO.getNewPassword())); // 加密密码

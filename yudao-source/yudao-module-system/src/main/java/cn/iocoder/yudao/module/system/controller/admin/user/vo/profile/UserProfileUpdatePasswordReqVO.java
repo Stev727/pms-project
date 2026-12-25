@@ -10,9 +10,7 @@ import javax.validation.constraints.NotEmpty;
 @Data
 public class UserProfileUpdatePasswordReqVO {
 
-    @Schema(description = "旧密码", requiredMode = Schema.RequiredMode.REQUIRED, example = "123456")
-    @NotEmpty(message = "旧密码不能为空")
-    @Length(min = 4, max = 16, message = "密码长度为 4-16 位")
+    @Schema(description = "旧密码（已有密码时必填；未设密码的钉钉免登用户可留空）", example = "123456")
     private String oldPassword;
 
     @Schema(description = "新密码", requiredMode = Schema.RequiredMode.REQUIRED, example = "654321")

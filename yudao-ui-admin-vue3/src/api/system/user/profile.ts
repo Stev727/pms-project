@@ -20,6 +20,7 @@ export interface ProfileVO {
   mobile: string
   sex: number
   avatar: string
+  hasPassword?: boolean
   status: number
   remark: string
   loginIp: string
@@ -46,7 +47,7 @@ export const updateUserProfile = (data: UserProfileUpdateReqVO) => {
 }
 
 // 用户密码重置
-export const updateUserPassword = (oldPassword: string, newPassword: string) => {
+export const updateUserPassword = (oldPassword: string | undefined, newPassword: string) => {
   return request.put({
     url: '/system/user/profile/update-password',
     data: {

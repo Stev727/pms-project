@@ -28,6 +28,9 @@ public class UserProfileRespVO {
     @Schema(description = "手机号码", example = "15601691300")
     private String mobile;
 
+    @Schema(description = "是否已设置密码（false 表示钉钉免登等未设密码用户，可首次自助设置）", example = "true")
+    private Boolean hasPassword;
+
     @Schema(description = "用户性别，参见 SexEnum 枚举类", example = "1")
     private Integer sex;
 
