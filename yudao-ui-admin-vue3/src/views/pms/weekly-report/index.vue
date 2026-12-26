@@ -38,6 +38,46 @@
     </ContentWrap>
 
     <div v-loading="loading">
+      <!-- 顶部 KPI 统计卡（2026-12-26 参照 QMS SummaryCard + NumFlow，配色统一 BI 绿黄红） -->
+      <el-row :gutter="16" class="mb-16px">
+        <el-col :xs="12" :sm="6">
+          <SummaryCard
+            title="上周应完成"
+            icon="ep:alarm-clock"
+            icon-bg="#FF9A2E"
+            :value="report.lastWeekDue.length"
+            tooltip="计划结束日期落在上周的任务数"
+          />
+        </el-col>
+        <el-col :xs="12" :sm="6">
+          <SummaryCard
+            title="上周已完成"
+            icon="ep:circle-check"
+            icon-bg="#00B42A"
+            :value="lastWeekDueCompletedCount"
+            tooltip="上周应完成中已标记完成的任务数"
+          />
+        </el-col>
+        <el-col :xs="12" :sm="6">
+          <SummaryCard
+            title="历史延期"
+            icon="ep:warning"
+            icon-bg="#F53F3F"
+            :value="report.lastWeekDelayed.length + overdueDemandTracks.length"
+            tooltip="应完成而未完成的全部任务 + 逾期未完成需求"
+          />
+        </el-col>
+        <el-col :xs="12" :sm="6">
+          <SummaryCard
+            title="呆滞需求"
+            icon="ep:timer"
+            icon-bg="#86909C"
+            :value="demandStaleCount"
+            tooltip="需求任务跟踪中呆滞超 3 天的数量"
+          />
+        </el-col>
+      </el-row>
+
       <!-- C 历史延期 -->
       <el-card class="section" shadow="never">
         <template #header>
@@ -148,8 +188,10 @@
               <el-option label="进行中" value="started" />
               <el-option label="已完成" value="completed" />
             </el-select>
+            <FilterBuilder v-model="demandCustomFilters" :fields="demandFilterFields" @change="handleDemandFilterChange" />
             <span class="section-hint">什么时候接收 · 是否开始执行 · 呆滞多久（超3天标红）</span>
           </div>
+          <FilterChips v-if="demandCustomFilters.length" :model-value="demandCustomFilters" :fields="demandFilterFields" @change="handleDemandFilterChange" />
         </template>
         <el-empty v-if="filteredDemandTracks.length === 0" description="暂无需求任务跟踪数据" :image-size="60" />
         <el-table
@@ -395,6 +437,10 @@ import { getWeeklyReport, getBoardScope, TaskVO, WeeklyReportVO } from '@/api/pm
 import { getDemandTrackList, DemandTrackItemVO } from '@/api/pms/demandTrack'
 import TaskDetailDrawer from '../project-detail/TaskDetailDrawer.vue'
 import TaskBoardCard from '../my-task-board/components/TaskBoardCard.vue'
+import SummaryCard from '../components/SummaryCard.vue'
+import FilterBuilder from '../components/FilterBuilder.vue'
+import FilterChips from '../components/FilterChips.vue'
+import { createDemandTrackFilterFields, type FilterCond } from '../utils/filterBuilder'
 import { taskStatusMap, formatDate } from '../pms-utils'
 import { useUserNames } from '@/hooks/pms/useUserNames'
 import { useUserStore } from '@/store/modules/user'
@@ -458,6 +504,60 @@ const lastWeekDueCompletedCount = computed(
 const demandTracks = ref<DemandTrackItemVO[]>([])
 const demandSourceFilter = ref('all')
 const demandStatusFilter = ref('all')
+// 2026-12-26：QMS FilterBuilder 自定义筛选（前端内存过滤）
+const demandFilterFields = createDemandTrackFilterFields()
+const demandCustomFilters = ref<FilterCond[]>([])
+
+/** 单个自定义条件是否命中（按字段类型做匹配） */
+const matchDemandCond = (d: DemandTrackItemVO, c: FilterCond): boolean => {
+  const field = demandFilterFields.find((f) => f.prop === c.field)
+  const raw = (d as any)[c.field]
+  const type = field?.type || 'text'
+  // 空值操作符
+  if (c.op === 'isEmpty') return raw === undefined || raw === null || raw === ''
+  if (c.op === 'notEmpty') return raw !== undefined && raw !== null && raw !== ''
+  // 日期：比较字符串日期（YYYY-MM-DD / 时间戳格式化后）
+  if (type === 'date') {
+    const dv = String(raw || '')
+    const v = String(c.value || '')
+    if (c.op === 'eq') return dv === v
+    if (c.op === 'ne') return dv !== v
+    if (c.op === 'ge') return dv >= v
+    if (c.op === 'le') return dv <= v
+    if (c.op === 'between') return dv >= v && dv <= String(c.value2 || '')
+    return true
+  }
+  const sv = String(raw ?? '')
+  const v = String(c.value ?? '')
+  if (type === 'enum') {
+    if (c.op === 'eq') return String(raw) === String(c.value)
+    if (c.op === 'ne') return String(raw) !== String(c.value)
+    return true
+  }
+  if (type === 'number') {
+    const n = Number(raw)
+    const nv = Number(c.value)
+    if (c.op === 'eq') return n === nv
+    if (c.op === 'ne') return n !== nv
+    if (c.op === 'gt') return n > nv
+    if (c.op === 'ge') return n >= nv
+    if (c.op === 'lt') return n < nv
+    if (c.op === 'le') return n <= nv
+    if (c.op === 'between') return n >= nv && n <= Number(c.value2 || 0)
+    return true
+  }
+  // text
+  if (c.op === 'contains') return sv.includes(v)
+  if (c.op === 'ncontains') return !sv.includes(v)
+  if (c.op === 'startsWith') return sv.startsWith(v)
+  if (c.op === 'eq') return sv === v
+  if (c.op === 'ne') return sv !== v
+  return true
+}
+
+const handleDemandFilterChange = () => {
+  // 自定义筛选变化，filteredDemandTracks 会自动重算
+}
 
 const filteredDemandTracks = computed(() =>
   (demandTracks.value || []).filter(
@@ -468,7 +568,9 @@ const filteredDemandTracks = computed(() =>
       !d.completedInWeek &&
       (demandSourceFilter.value === 'all' || d.source === demandSourceFilter.value) &&
       // 迭代17.3：已立项行仅在「全部状态」时显示，不参与具体状态筛选
-      (demandStatusFilter.value === 'all' || (!d.converted && d.status === demandStatusFilter.value))
+      (demandStatusFilter.value === 'all' || (!d.converted && d.status === demandStatusFilter.value)) &&
+      // 2026-12-26：QMS 自定义筛选（所有条件需同时满足）
+      demandCustomFilters.value.every((c) => matchDemandCond(d, c))
   )
 )
 // 逾期未完成需求（E10）：渲染到「历史延期」区块的小节
