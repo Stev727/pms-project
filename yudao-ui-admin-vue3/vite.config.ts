@@ -85,6 +85,11 @@ export default ({command, mode}: ConfigEnv): UserConfig => {
                 {
                     find: /\@\//,
                     replacement: `${pathResolve('src')}/`
+                },
+                {
+                    // object-inspect(qs 传递依赖) 顶层访问 Node util → 浏览器构建启动即崩，走 polyfill（2026-12-27）
+                    find: 'util',
+                    replacement: pathResolve('node_modules/util')
                 }
             ]
         },
